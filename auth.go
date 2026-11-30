@@ -86,14 +86,15 @@ type Opts struct {
 
 	// AuthRoutePath is the path the handler from Handlers is mounted at, as the handler sees it, i.e.
 	// "/auth" or "/api/v1/auth". When set, the handler answers only <path>/list, <path>/logout, <path>/user,
-	// <path>/status and <path>/<provider>/<action>, so a middleware in front of it that goes by the path
-	// sees no made-up paths. Any other path gets 404, a route element with an escape in it included, and a
-	// provider name that is not registered 400. The path is compared as written, so keep its segments to ASCII
-	// letters, digits and "-._~": a segment with other characters can get 404, as clients escape them
-	// differently, and one that has to be escaped in a URL, such as "café", always does. A middleware in front
-	// that removes a prefix has to trim RawPath along with Path, as http.StripPrefix does; otherwise a request
-	// whose removed part carries a character such as "(" or "!" unescaped gets 404. Empty (the default) takes
-	// the route from the last two elements of any path.
+	// <path>/status, <path>/<provider>/login and <path>/<provider>/callback of a registered provider, so a
+	// middleware in front of it that goes by the path sees one path for each endpoint. Any other path gets 404,
+	// a route element with an escape in it, <path>/<provider>/logout and a provider name that is not registered
+	// included. The path is compared as written, so keep its segments to ASCII letters, digits and "-._~": a
+	// segment with other characters can get 404, as clients escape them differently, and one that has to be
+	// escaped in a URL, such as "café", always does. A middleware in front that removes a prefix has to trim
+	// RawPath along with Path, as http.StripPrefix does; otherwise a request whose removed part carries a
+	// character such as "(" or "!" unescaped gets 404. Empty (the default) takes the route from the last two
+	// elements of any path.
 	AuthRoutePath string
 
 	// AllowedRedirectHosts lists hostnames accepted in the "from" query
@@ -276,8 +277,8 @@ func (s *Service) Handlers() (authHandler, avatarHandler http.Handler) {
 			return
 		}
 
-		// allow logout without specifying provider
-		if action == "logout" && (ownPath || s.isRegistered(provName)) {
+		// allow logout without specifying provider; under AuthRoutePath it has no provider element
+		if action == "logout" && ownPath {
 			if len(s.providers) == 0 {
 				_ = rest.EncodeJSON(w, http.StatusBadRequest, rest.JSON{"error": "providers not defined"})
 				return
@@ -298,7 +299,8 @@ func (s *Service) Handlers() (authHandler, avatarHandler http.Handler) {
 			return
 		}
 
-		if strict && provName == "" {
+		// under AuthRoutePath a provider element names a registered provider and is followed by login or callback
+		if strict && (provName == "" || action != "login" && action != "callback" || !s.isRegistered(provName)) {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
