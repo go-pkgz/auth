@@ -16,4 +16,5 @@ such as `avatar/gridfs` that `NewStore` does not import, so only its users pay f
 `avatar.NewGridFS` and the MongoDB branch of `avatar.NewStore` from the package, so a caller of
 `NewGridFS` stops compiling and `NewStore` with a MongoDB address fails with "can't parse store url".
 A build tag would not help either: the MongoDB requirement would stay in go.mod and the vendor
-directory.
+directory. Fix `newstore-error-echoes-store-uri.md` first, or every MongoDB address with a password
+lands in that fallback error.
