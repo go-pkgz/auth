@@ -998,9 +998,6 @@ func TestUserAndStatusRunAuthChecks(t *testing.T) {
 	}
 }
 
-// TestDisableJWTQuery checks that with Opts.DisableJWTQuery a token in the query neither authenticates a request
-// nor stands in front of the session in the cookie, in the middleware and in the logout of an oauth provider.
-// Without the option the query is read first, as before.
 func TestDisableJWTQuery(t *testing.T) {
 	for _, disabled := range []bool{true, false} {
 		t.Run(fmt.Sprintf("disabled=%v", disabled), func(t *testing.T) {
@@ -1015,7 +1012,7 @@ func TestDisableJWTQuery(t *testing.T) {
 					return claims.User != nil && claims.User.Name != "blocked"
 				}),
 			})
-			svc.AddProvider("github", "cid", "csecret") // an oauth2 provider, its logout wants the session it ends
+			svc.AddProvider("github", "cid", "csecret")
 			authRoute, _ := svc.Handlers()
 			m := svc.Middleware()
 			private := m.Auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1039,7 +1036,6 @@ func TestDisableJWTQuery(t *testing.T) {
 				return req
 			}
 
-			// the reader's browser asked for a URL somebody else wrote, with a token the validator rejects
 			rr := httptest.NewRecorder()
 			req := readerCookies(httptest.NewRequest("GET", "/private?token="+blocked, http.NoBody))
 			req.Header.Set("X-XSRF-TOKEN", "xsrf-reader")
@@ -1052,7 +1048,6 @@ func TestDisableJWTQuery(t *testing.T) {
 			}
 			assert.Empty(t, rr.Result().Header.Values("Set-Cookie"), "the reader's cookies are left alone")
 
-			// a valid token in the query alone
 			rr = httptest.NewRecorder()
 			private.ServeHTTP(rr, httptest.NewRequest("GET", "/private?token="+other, http.NoBody))
 			if disabled {
@@ -1062,7 +1057,6 @@ func TestDisableJWTQuery(t *testing.T) {
 				assert.Equal(t, "github_other", rr.Body.String())
 			}
 
-			// a sign-out with the reader's cookies but without the XSRF header, and a token in the query
 			rr = httptest.NewRecorder()
 			authRoute.ServeHTTP(rr, readerCookies(httptest.NewRequest("GET", "/auth/logout?token="+other, http.NoBody)))
 			if disabled {

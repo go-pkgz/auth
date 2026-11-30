@@ -460,7 +460,6 @@ func TestJWT_GetFromQuery(t *testing.T) {
 	assert.True(t, strings.Contains(err.Error(), "failed to get token: can't parse token: token contains an invalid number of segments"), err.Error())
 }
 
-// with DisableJWTQuery a token in the query is never read: a URL is where somebody else can put one
 func TestJWT_GetFromQueryDisabled(t *testing.T) {
 	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), TokenDuration: time.Hour, CookieDuration: days31,
 		DisableJWTQuery: true})

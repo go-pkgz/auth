@@ -270,9 +270,6 @@ func freePort(t *testing.T) int {
 	return port
 }
 
-// TestLogoutErrorLogOmitsQuery checks that a refused logout of an oauth2, oauth1 or Apple provider does not
-// log the query, which can carry a token: with DisableJWTQuery a valid one is left unread there and the
-// logout fails on the missing session
 func TestLogoutErrorLogOmitsQuery(t *testing.T) {
 	jwtService := token.NewService(token.Opts{
 		SecretReader:    token.SecretFunc(func(string) (string, error) { return "secret", nil }),
