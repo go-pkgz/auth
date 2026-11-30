@@ -751,10 +751,10 @@ func TestVerifProvider(t *testing.T) {
 	assert.NotEqual(t, "", resp.Cookies()[1].Value, "xsrf cookie set")
 }
 
-// TestHandlersAuthRoutePathOnePathPerEndpoint checks with an oauth2 and a direct provider that under
-// Opts.AuthRoutePath each endpoint answers at one path: anything in front of it, after it, a provider element
-// in front of a call that has none, or a provider that is not registered gets 404
-func TestHandlersAuthRoutePathOnePathPerEndpoint(t *testing.T) {
+// TestHandlersAuthRoutePathServedPaths checks with an oauth2 and a direct provider that under
+// Opts.AuthRoutePath only the documented paths answer: anything in front of one, after it, a provider element
+// in front of a call that has none, or a provider that is not registered gets 404 for any method
+func TestHandlersAuthRoutePathServedPaths(t *testing.T) {
 	svc := NewService(Opts{
 		SecretReader:  token.SecretFunc(func(string) (string, error) { return "secret", nil }),
 		URL:           "http://127.0.0.1:8089",
@@ -776,6 +776,8 @@ func TestHandlersAuthRoutePathOnePathPerEndpoint(t *testing.T) {
 		{"/auth/email/login", true},
 		{"/auth/github/login", true},
 		{"/auth/github/callback", true},
+		{"/auth/github/logout", true}, // a registered provider's logout, served by the provider added first
+		{"/auth/email/logout", true},
 		// in front of an endpoint
 		{"/auth/x/email/login", false},
 		{"/auth/1/2/email/login", false},
@@ -788,8 +790,6 @@ func TestHandlersAuthRoutePathOnePathPerEndpoint(t *testing.T) {
 		{"/auth/email/status", false},
 		{"/auth/email/user", false},
 		{"/auth/github/list", false},
-		{"/auth/github/logout", false},
-		{"/auth/email/logout", false},
 		// a provider's call without the provider
 		{"/auth/login", false},
 		{"/auth/callback", false},
@@ -821,8 +821,8 @@ func TestHandlersAuthRoutePathOnePathPerEndpoint(t *testing.T) {
 }
 
 // TestHandlersAuthRoutePath checks which paths the auth routes answer. With Opts.AuthRoutePath a path with more
-// or fewer elements under it gets 404, so a middleware in front that goes by the path sees one path per
-// endpoint. Without it the route is the end of the path, as before.
+// or fewer elements under it gets 404, so a middleware in front that goes by the path sees no made-up paths.
+// Without it the route is the end of the path, as before.
 func TestHandlersAuthRoutePath(t *testing.T) {
 	mounts := []struct {
 		name, routePath, base string
@@ -858,7 +858,7 @@ func TestHandlersAuthRoutePath(t *testing.T) {
 		{path: "/list", strictCode: http.StatusOK, oldCode: http.StatusOK},
 		{path: "/status", strictCode: http.StatusOK, oldCode: http.StatusOK},
 		{path: "/logout", strictCode: http.StatusOK, oldCode: http.StatusOK},
-		{path: "/direct/logout", strictCode: http.StatusNotFound, oldCode: http.StatusOK},
+		{path: "/direct/logout", strictCode: http.StatusOK, oldCode: http.StatusOK},
 		{path: "/direct/login?user=u1&passwd=p1&aud=site1", strictCode: http.StatusOK, oldCode: http.StatusOK},
 		{path: "/unknown/login", strictCode: http.StatusNotFound, oldCode: http.StatusBadRequest},
 		{path: "/unknown/logout", strictCode: http.StatusNotFound, oldCode: http.StatusOK},
