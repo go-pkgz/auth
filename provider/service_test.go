@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/go-pkgz/auth/avatar"
+	"github.com/go-pkgz/auth/logger"
 	"github.com/go-pkgz/auth/token"
 )
 
@@ -267,4 +268,38 @@ func freePort(t *testing.T) int {
 	port := ln.Addr().(*net.TCPAddr).Port
 	require.NoError(t, ln.Close())
 	return port
+}
+
+// TestLogoutErrorLogOmitsQuery checks that a refused logout of an oauth2, oauth1 or Apple provider does not
+// log the query, which can carry a token: with DisableJWTQuery a valid one is left unread there and the
+// logout fails on the missing session
+func TestLogoutErrorLogOmitsQuery(t *testing.T) {
+	jwtService := token.NewService(token.Opts{
+		SecretReader:    token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+		TokenDuration:   time.Hour,
+		DisableJWTQuery: true,
+	})
+	tkn, err := jwtService.Token(token.Claims{User: &token.User{ID: "github_other", Name: "other"},
+		StandardClaims: jwt.StandardClaims{Audience: "site1", Id: "xsrf-other", ExpiresAt: time.Now().Add(time.Hour).Unix()}})
+	require.NoError(t, err)
+
+	var logged strings.Builder
+	params := Params{L: logger.Func(func(format string, args ...any) { fmt.Fprintf(&logged, format, args...) }),
+		JwtService: jwtService}
+	handlers := map[string]http.HandlerFunc{
+		"oauth2": Oauth2Handler{Params: params}.LogoutHandler,
+		"oauth1": Oauth1Handler{Params: params}.LogoutHandler,
+		"apple":  AppleHandler{Params: params}.LogoutHandler,
+	}
+	for name, h := range handlers {
+		t.Run(name, func(t *testing.T) {
+			logged.Reset()
+			rr := httptest.NewRecorder()
+			h(rr, httptest.NewRequest("GET", "/auth/"+name+"/logout?site=s1&token="+tkn, http.NoBody))
+			assert.Equal(t, http.StatusForbidden, rr.Code)
+			assert.Contains(t, logged.String(), "logout not allowed")
+			assert.Contains(t, logged.String(), "/auth/"+name+"/logout", "the path is still logged")
+			assert.NotContains(t, logged.String(), tkn, "the token in the query is not logged")
+		})
+	}
 }

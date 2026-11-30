@@ -60,6 +60,13 @@ type Opts struct {
 	JWTQuery          string        // default "token"
 	SendJWTHeader     bool          // if enabled, also send JWT as a response header (in addition to the cookie)
 	SameSiteCookie    http.SameSite // limit cross-origin requests with SameSite cookie attribute
+
+	// DisableJWTQuery stops the middleware and the logout handlers from reading a token from the query parameter
+	// named by JWTQuery, so a token is taken from the JWTHeaderKey header or the cookie only. A URL is where
+	// somebody else can put a token, for example as the source of an image a page shows its readers.
+	// The verified and Telegram logins read their own confirmation token from a "token" parameter either way.
+	DisableJWTQuery bool
+
 	// PartitionedCookies marks auth cookies Partitioned (CHIPS) so they survive third-party cookie
 	// blocking when the application is framed by another site.
 	//
@@ -164,6 +171,7 @@ func NewService(opts Opts) (res *Service) {
 		XSRFIgnoreMethods:  opts.XSRFIgnoreMethods,
 		SendJWTHeader:      opts.SendJWTHeader,
 		JWTQuery:           opts.JWTQuery,
+		DisableJWTQuery:    opts.DisableJWTQuery,
 		Issuer:             res.issuer,
 		AudienceReader:     opts.AudienceReader,
 		AudSecrets:         opts.AudSecrets,

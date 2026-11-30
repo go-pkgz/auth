@@ -998,6 +998,86 @@ func TestUserAndStatusRunAuthChecks(t *testing.T) {
 	}
 }
 
+// TestDisableJWTQuery checks that with Opts.DisableJWTQuery a token in the query neither authenticates a request
+// nor stands in front of the session in the cookie, in the middleware and in the logout of an oauth provider.
+// Without the option the query is read first, as before.
+func TestDisableJWTQuery(t *testing.T) {
+	for _, disabled := range []bool{true, false} {
+		t.Run(fmt.Sprintf("disabled=%v", disabled), func(t *testing.T) {
+			var logged strings.Builder
+			svc := NewService(Opts{
+				SecretReader:    token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+				URL:             "http://127.0.0.1:8089",
+				Logger:          logger.Func(func(format string, args ...any) { fmt.Fprintf(&logged, format, args...) }),
+				TokenDuration:   time.Hour,
+				DisableJWTQuery: disabled,
+				Validator: token.ValidatorFunc(func(_ string, claims token.Claims) bool {
+					return claims.User != nil && claims.User.Name != "blocked"
+				}),
+			})
+			svc.AddProvider("github", "cid", "csecret") // an oauth2 provider, its logout wants the session it ends
+			authRoute, _ := svc.Handlers()
+			m := svc.Middleware()
+			private := m.Auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(token.MustGetUserInfo(r).ID))
+			}))
+
+			issue := func(name, id, xsrf string) string {
+				tkn, err := svc.TokenService().Token(token.Claims{
+					User:             &token.User{Name: name, ID: id},
+					AuthProvider:     &token.AuthProvider{Name: "github"},
+					RegisteredClaims: jwt.RegisteredClaims{Audience: []string{"site1"}, ID: xsrf, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+				})
+				require.NoError(t, err)
+				return tkn
+			}
+			reader, other := issue("reader", "github_reader", "xsrf-reader"), issue("other", "github_other", "xsrf-other")
+			blocked := issue("blocked", "github_blocked", "xsrf-blocked")
+			readerCookies := func(req *http.Request) *http.Request {
+				req.AddCookie(&http.Cookie{Name: "JWT", Value: reader})
+				req.AddCookie(&http.Cookie{Name: "XSRF-TOKEN", Value: "xsrf-reader"})
+				return req
+			}
+
+			// the reader's browser asked for a URL somebody else wrote, with a token the validator rejects
+			rr := httptest.NewRecorder()
+			req := readerCookies(httptest.NewRequest("GET", "/private?token="+blocked, http.NoBody))
+			req.Header.Set("X-XSRF-TOKEN", "xsrf-reader")
+			private.ServeHTTP(rr, req)
+			if disabled {
+				assert.Equal(t, http.StatusOK, rr.Code)
+				assert.Equal(t, "github_reader", rr.Body.String(), "the reader stays the reader")
+			} else {
+				assert.Equal(t, http.StatusUnauthorized, rr.Code, "the token in the query is read first")
+			}
+			assert.Empty(t, rr.Result().Header.Values("Set-Cookie"), "the reader's cookies are left alone")
+
+			// a valid token in the query alone
+			rr = httptest.NewRecorder()
+			private.ServeHTTP(rr, httptest.NewRequest("GET", "/private?token="+other, http.NoBody))
+			if disabled {
+				assert.Equal(t, http.StatusUnauthorized, rr.Code, "a token in the query is not a session")
+			} else {
+				assert.Equal(t, http.StatusOK, rr.Code)
+				assert.Equal(t, "github_other", rr.Body.String())
+			}
+
+			// a sign-out with the reader's cookies but without the XSRF header, and a token in the query
+			rr = httptest.NewRecorder()
+			authRoute.ServeHTTP(rr, readerCookies(httptest.NewRequest("GET", "/auth/logout?token="+other, http.NoBody)))
+			if disabled {
+				assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
+				assert.Empty(t, rr.Result().Header.Values("Set-Cookie"), "the reader's session is not ended")
+				assert.Contains(t, logged.String(), "logout not allowed")
+				assert.NotContains(t, logged.String(), other, "the token in the query is not logged")
+			} else {
+				assert.Equal(t, http.StatusOK, rr.Code, "the token in the query stands in for the session")
+				assert.NotEmpty(t, rr.Result().Header.Values("Set-Cookie"))
+			}
+		})
+	}
+}
+
 func TestUserAndStatusBasicAuthAndRefresh(t *testing.T) {
 	newSvc := func(opts Opts) (*Service, http.Handler) {
 		opts.SecretReader = token.SecretFunc(func(string) (string, error) { return "secret", nil })

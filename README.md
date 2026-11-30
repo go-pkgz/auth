@@ -613,7 +613,7 @@ A flow that moves the data only after the user confirms the account, implemented
 
 Only an email login can be bound to a known identity. The display name proves nothing (for email it comes from the `user` query parameter), and for Telegram, the oauth providers and a direct provider with a password the app cannot know the user id in advance, while the name and avatar can be copied from the victim. An attacker who gets the user's browser to open his own login link for the same provider passes every check above, so for those providers the move rests on the user recognizing the account on the confirmation screen. If that is not enough, offer linking only through email.
 
-The endpoints of steps 2 and 3 must reject a token passed in the query parameter named by `Opts.JWTQuery` (`token` by default) or in the header named by `Opts.JWTHeaderKey` (`X-JWT` by default). An option left unset stays empty in your `Opts`, so fall back to the default name. The middleware accepts those before the cookie and does not check the XSRF header for them. The flow relies on that XSRF check, so it does not work with `Opts.DisableXSRF` or with POST in `Opts.XSRFIgnoreMethods`.
+The endpoints of steps 2 and 3 must reject a token passed in the query parameter named by `Opts.JWTQuery` (`token` by default; not needed with `Opts.DisableJWTQuery`) or in the header named by `Opts.JWTHeaderKey` (`X-JWT` by default). An option left unset stays empty in your `Opts`, so fall back to the default name. The middleware accepts those before the cookie and does not check the XSRF header for them. The flow relies on that XSRF check, so it does not work with `Opts.DisableXSRF` or with POST in `Opts.XSRFIgnoreMethods`.
 
 ### Multi-tenant services and support for different audiences
 
@@ -744,10 +744,10 @@ A future change is likely to add a separate bind option (`CustomServerOpt.BindAd
 In addition to the primary method (i.e. JWT cookie with XSRF header) there are three more ways to authenticate:
 
 1. Send JWT header as `X-JWT` (the name is set by `Opts.JWTHeaderKey`). This shouldn't be used for web application, however can be helpful for service-to-service authentication.
-2. Send JWT token as query parameter, i.e. `/something?token=<jwt>` (the name is set by `Opts.JWTQuery`)
+2. Send JWT token as query parameter, i.e. `/something?token=<jwt>` (the name is set by `Opts.JWTQuery`). `Opts.DisableJWTQuery` turns this way off.
 3. Basic access authentication, for more details see below [Basic authentication](#basic-authentication).
 
-When a request carries more than one token, the query parameter is used first, then the header, then the cookie. Tokens from the header or the query are not XSRF-checked, and they are rejected once expired, while an expired cookie token is refreshed.
+When a request carries more than one token, the query parameter is used first, then the header, then the cookie. With `Opts.DisableJWTQuery` the query parameter is never read. Tokens from the header or the query are not XSRF-checked, and they are rejected once expired, while an expired cookie token is refreshed.
 
 ### Basic authentication
 
@@ -1155,9 +1155,10 @@ below covers it while that content cannot run script. Two behaviours of the libr
   rejects leaves the cookies of the request alone: the auth middleware expires the cookies only
   when the rejected token is the request's own session cookie, so a link carrying a blocked token
   does not sign out whoever opens it. If the application does not need a session token in the URL,
-  remove that parameter from the request before the auth middleware and the logout handler see it.
-  Leave it on the login routes while `JWTQuery` is `token`: the verified and Telegram logins read
-  their confirmation token from a `token` parameter of their own.
+  set `Opts.DisableJWTQuery`: the auth middleware and the logout handlers then never read a token
+  from the query. The verified and Telegram logins keep reading their confirmation token from a
+  `token` parameter of their own. The parameter stays in the URL, so the application's request log
+  still shows whatever a client put there.
 
 ## Status
 

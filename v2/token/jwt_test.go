@@ -462,6 +462,37 @@ func TestJWT_GetFromQuery(t *testing.T) {
 	assert.True(t, strings.Contains(err.Error(), "failed to get token: can't parse token: token is malformed: token contains an invalid number of segments"), err.Error())
 }
 
+// with DisableJWTQuery a token in the query is never read: a URL is where somebody else can put one
+func TestJWT_GetFromQueryDisabled(t *testing.T) {
+	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), TokenDuration: time.Hour, CookieDuration: days31,
+		DisableJWTQuery: true})
+
+	req := httptest.NewRequest("GET", "/blah?token="+testJwtValid, http.NoBody)
+	_, _, err := j.Get(req)
+	require.Error(t, err, "a valid token in the query alone is not read")
+	assert.Contains(t, err.Error(), "token cookie was not presented")
+
+	req = httptest.NewRequest("GET", "/blah?token=blah", http.NoBody)
+	req.Header.Add("X-JWT", testJwtValid)
+	_, token, err := j.Get(req)
+	require.NoError(t, err, "a token in the query does not stand in front of the header")
+	assert.Equal(t, testJwtValid, token)
+
+	req = httptest.NewRequest("GET", "/blah?token="+testJwtExpired, http.NoBody)
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: testJwtValid})
+	req.Header.Add("X-XSRF-TOKEN", "random id")
+	claims, token, err := j.Get(req)
+	require.NoError(t, err, "a token in the query does not stand in front of the cookie")
+	assert.Equal(t, testJwtValid, token)
+	assert.Equal(t, "id1", claims.User.ID)
+
+	j.DisableJWTQuery = false
+	req = httptest.NewRequest("GET", "/blah?token="+testJwtValid, http.NoBody)
+	_, token, err = j.Get(req)
+	require.NoError(t, err, "without the option the query is read as before")
+	assert.Equal(t, testJwtValid, token)
+}
+
 func TestJWT_GetFailed(t *testing.T) {
 	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), SecureCookies: false})
 	req := httptest.NewRequest("GET", "/", nil)
