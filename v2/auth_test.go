@@ -751,9 +751,78 @@ func TestVerifProvider(t *testing.T) {
 	assert.NotEqual(t, "", resp.Cookies()[1].Value, "xsrf cookie set")
 }
 
+// TestHandlersAuthRoutePathServedPaths checks with an oauth2 and a direct provider that under
+// Opts.AuthRoutePath only the documented paths answer: anything in front of one, after it, a provider element
+// in front of a call that has none, or a provider that is not registered gets 404 for any method
+func TestHandlersAuthRoutePathServedPaths(t *testing.T) {
+	svc := NewService(Opts{
+		SecretReader:  token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+		URL:           "http://127.0.0.1:8089",
+		Logger:        logger.NoOp,
+		AuthRoutePath: "/auth",
+	})
+	svc.AddDirectProvider("email", provider.CredCheckerFunc(func(string, string) (bool, error) { return true, nil }))
+	svc.AddProvider("github", "cid", "csecret")
+	authRoute, _ := svc.Handlers()
+
+	tbl := []struct {
+		path   string
+		served bool
+	}{
+		{"/auth/status", true},
+		{"/auth/user", true},
+		{"/auth/list", true},
+		{"/auth/logout", true},
+		{"/auth/email/login", true},
+		{"/auth/github/login", true},
+		{"/auth/github/callback", true},
+		{"/auth/github/logout", true}, // a registered provider's logout, served by the provider added first
+		{"/auth/email/logout", true},
+		// in front of an endpoint
+		{"/auth/x/email/login", false},
+		{"/auth/1/2/email/login", false},
+		{"/auth/x%2Femail/login", false},
+		{"/auth/email%2Flogin/login", false},
+		{"/auth/x/status", false},
+		{"/auth/x/list", false},
+		{"/auth/x/logout", false},
+		// a provider in front of a call that has none
+		{"/auth/email/status", false},
+		{"/auth/email/user", false},
+		{"/auth/github/list", false},
+		// a provider's call without the provider
+		{"/auth/login", false},
+		{"/auth/callback", false},
+		// after an endpoint
+		{"/auth/email/login/", false},
+		{"/auth/status/", false},
+		// no endpoint
+		{"/auth/", false},
+		{"/auth/nothing-of-the-kind", false},
+		{"/auth/email/nothing-of-the-kind", false},
+		{"/auth/twitter/login", false}, // not registered
+		{"/auth/EMAIL/login", false},   // the name is matched exactly
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.path, func(t *testing.T) {
+			for _, method := range []string{"GET", "HEAD", "DELETE"} {
+				rr := httptest.NewRecorder()
+				authRoute.ServeHTTP(rr, httptest.NewRequest(method, "http://example.com"+tt.path+"?site=site1&aud=site1", http.NoBody))
+				if tt.served {
+					assert.NotEqual(t, http.StatusNotFound, rr.Code, "%s %s", method, rr.Body.String())
+					continue
+				}
+				assert.Equal(t, http.StatusNotFound, rr.Code, "%s %s", method, rr.Body.String())
+				assert.Empty(t, rr.Result().Header.Values("Set-Cookie"), "a refused path leaves the cookies alone")
+			}
+		})
+	}
+}
+
 // TestHandlersAuthRoutePath checks which paths the auth routes answer. With Opts.AuthRoutePath a path with more
-// or fewer elements under it gets 404, so a middleware in front that goes by the path sees one path per
-// endpoint. Without it the route is the end of the path, as before.
+// or fewer elements under it gets 404, so a middleware in front that goes by the path sees no made-up paths.
+// Without it the route is the end of the path, as before.
 func TestHandlersAuthRoutePath(t *testing.T) {
 	mounts := []struct {
 		name, routePath, base string
@@ -791,12 +860,12 @@ func TestHandlersAuthRoutePath(t *testing.T) {
 		{path: "/logout", strictCode: http.StatusOK, oldCode: http.StatusOK},
 		{path: "/direct/logout", strictCode: http.StatusOK, oldCode: http.StatusOK},
 		{path: "/direct/login?user=u1&passwd=p1&aud=site1", strictCode: http.StatusOK, oldCode: http.StatusOK},
-		{path: "/unknown/login", strictCode: http.StatusBadRequest, oldCode: http.StatusBadRequest},
-		{path: "/unknown/logout", strictCode: http.StatusBadRequest, oldCode: http.StatusOK},
+		{path: "/unknown/login", strictCode: http.StatusNotFound, oldCode: http.StatusBadRequest},
+		{path: "/unknown/logout", strictCode: http.StatusNotFound, oldCode: http.StatusOK},
 		{path: "/x/direct/login?user=u1&passwd=p1&aud=site1", strictCode: http.StatusNotFound, oldCode: http.StatusOK},
 		{path: "/x/y/direct/login?user=u1&passwd=p1&aud=site1", strictCode: http.StatusNotFound, oldCode: http.StatusOK},
 		{path: "/direct/status", strictCode: http.StatusNotFound, oldCode: http.StatusOK},
-		{path: "/x/list", strictCode: http.StatusBadRequest, oldCode: http.StatusOK},
+		{path: "/x/list", strictCode: http.StatusNotFound, oldCode: http.StatusOK},
 		{path: "/x/y/logout", strictCode: http.StatusNotFound, oldCode: http.StatusOK},
 		{path: "/direct/login/", strictCode: http.StatusNotFound, oldCode: http.StatusBadRequest},
 		{path: "/foo", strictCode: http.StatusNotFound, oldCode: http.StatusBadRequest},
@@ -881,15 +950,12 @@ func TestHandlersAuthRoutePath(t *testing.T) {
 			}
 
 			// a path outside the route path is not an auth route; under the root route path "other" reads
-			// as an unregistered provider
+			// as a provider that is not registered
 			resp, err := server.Client().Get(server.URL + "/other/list")
 			require.NoError(t, err)
 			require.NoError(t, resp.Body.Close())
 			want := http.StatusOK
-			switch {
-			case m.strip:
-				want = http.StatusBadRequest
-			case m.routePath != "":
+			if m.routePath != "" {
 				want = http.StatusNotFound
 			}
 			assert.Equal(t, want, resp.StatusCode, "/other/list")
