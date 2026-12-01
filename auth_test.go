@@ -732,9 +732,6 @@ func TestVerifProvider(t *testing.T) {
 	assert.NotEqual(t, "", resp.Cookies()[1].Value, "xsrf cookie set")
 }
 
-// TestHandlersAuthRoutePathServedPaths checks with an oauth2 and a direct provider that under
-// Opts.AuthRoutePath only the documented paths answer: anything in front of one, after it, a provider element
-// in front of a call that has none, or a provider that is not registered gets 404 for any method
 func TestHandlersAuthRoutePathServedPaths(t *testing.T) {
 	svc := NewService(Opts{
 		SecretReader:  token.SecretFunc(func(string) (string, error) { return "secret", nil }),
@@ -757,9 +754,8 @@ func TestHandlersAuthRoutePathServedPaths(t *testing.T) {
 		{"/auth/email/login", true},
 		{"/auth/github/login", true},
 		{"/auth/github/callback", true},
-		{"/auth/github/logout", true}, // a registered provider's logout, served by the provider added first
+		{"/auth/github/logout", true},
 		{"/auth/email/logout", true},
-		// in front of an endpoint
 		{"/auth/x/email/login", false},
 		{"/auth/1/2/email/login", false},
 		{"/auth/x%2Femail/login", false},
@@ -767,22 +763,18 @@ func TestHandlersAuthRoutePathServedPaths(t *testing.T) {
 		{"/auth/x/status", false},
 		{"/auth/x/list", false},
 		{"/auth/x/logout", false},
-		// a provider in front of a call that has none
 		{"/auth/email/status", false},
 		{"/auth/email/user", false},
 		{"/auth/github/list", false},
-		// a provider's call without the provider
 		{"/auth/login", false},
 		{"/auth/callback", false},
-		// after an endpoint
 		{"/auth/email/login/", false},
 		{"/auth/status/", false},
-		// no endpoint
 		{"/auth/", false},
 		{"/auth/nothing-of-the-kind", false},
 		{"/auth/email/nothing-of-the-kind", false},
-		{"/auth/twitter/login", false}, // not registered
-		{"/auth/EMAIL/login", false},   // the name is matched exactly
+		{"/auth/twitter/login", false},
+		{"/auth/EMAIL/login", false},
 	}
 
 	for _, tt := range tbl {

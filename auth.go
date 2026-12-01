@@ -299,7 +299,6 @@ func (s *Service) Handlers() (authHandler, avatarHandler http.Handler) {
 			return
 		}
 
-		// under AuthRoutePath a provider element names a registered provider and is followed by login or callback
 		if strict && (provName == "" || action != "login" && action != "callback" || !s.isRegistered(provName)) {
 			w.WriteHeader(http.StatusNotFound)
 			return
