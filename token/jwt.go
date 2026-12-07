@@ -198,6 +198,9 @@ func (j *Service) Parse(tokenString string) (Claims, error) {
 		return Claims{}, fmt.Errorf("can't get secret: %w", err)
 	}
 
+	if err = checkTokenParts(tokenString); err != nil {
+		return Claims{}, fmt.Errorf("can't parse token: %w", err)
+	}
 	token, err := parser.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (any, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
@@ -222,6 +225,9 @@ func (j *Service) Parse(tokenString string) (Claims, error) {
 // aud pre-parse token and extracts aud from the claim
 // important! this step ignores token verification, should not be used for any validations
 func (j *Service) aud(tokenString string) (string, error) {
+	if err := checkTokenParts(tokenString); err != nil {
+		return "", fmt.Errorf("can't pre-parse token: %w", err)
+	}
 	parser := jwt.Parser{}
 	token, _, err := parser.ParseUnverified(tokenString, &Claims{})
 	if err != nil {
@@ -512,4 +518,14 @@ type AllowedHostsFunc func() ([]string, error)
 // Get calls f()
 func (f AllowedHostsFunc) Get() ([]string, error) {
 	return f()
+}
+
+// checkTokenParts rejects a token that is not three dot-separated parts before jwt parses it.
+// jwt v3 splits the whole string on every dot, so a token with many dots costs memory in
+// proportion to their count (GO-2025-3553). The error is the one jwt returns for such a token.
+func checkTokenParts(tokenString string) error {
+	if strings.Count(tokenString, ".") != 2 {
+		return jwt.NewValidationError("token contains an invalid number of segments", jwt.ValidationErrorMalformed)
+	}
+	return nil
 }

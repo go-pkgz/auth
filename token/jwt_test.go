@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -752,6 +753,29 @@ func TestAudReader(t *testing.T) {
 
 	_, err = j.aud("blah bad bad")
 	assert.EqualError(t, err, "can't pre-parse token: token contains an invalid number of segments")
+}
+
+func TestJWT_ParseManyDots(t *testing.T) {
+	// jwt v3 splits a token on every dot before checking the part count (GO-2025-3553)
+	manyDots := strings.Repeat(".", 1_000_000)
+	for _, audSecrets := range []bool{false, true} {
+		j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), AudSecrets: audSecrets})
+
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		_, err := j.Parse(manyDots)
+		runtime.ReadMemStats(&after)
+
+		require.Error(t, err)
+		var vErr *jwt.ValidationError
+		if !audSecrets {
+			require.ErrorAs(t, err, &vErr, "callers can still tell a malformed token apart")
+			assert.Equal(t, jwt.ValidationErrorMalformed, vErr.Errors)
+		}
+		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20),
+			"a token with a million dots should be rejected before it is split")
+	}
 }
 
 func TestParseWithAud(t *testing.T) {
