@@ -26,7 +26,11 @@ This library provides "social login" with Github, Google, Facebook, Microsoft, T
 
 The v2 version of this library is now the actively developed version, and we recommend using it for new projects.
 
-Version 1 gets security fixes where its dependencies allow. It still depends on `github.com/golang-jwt/jwt` v3, which has [GO-2025-3553](https://pkg.go.dev/vuln/GO-2025-3553) (excessive memory allocation during header parsing), and no v3 release fixes it. v2 uses `github.com/golang-jwt/jwt/v5` and is not affected, so v1 users should move to v2.
+Version 1 gets security fixes where its dependencies allow.
+
+**v1 is not vulnerable to CVE-2025-30204** ([GO-2025-3553](https://pkg.go.dev/vuln/GO-2025-3553), excessive memory allocation during header parsing in `github.com/golang-jwt/jwt`). Client-supplied JWTs parsed by the library pass through `token.Service.Parse`, which checks for exactly three dot-separated parts before invoking jwt. The only other JWT parsing in v1 handles an ID token from Apple's token endpoint and a locally generated client secret. Direct application calls to jwt v3 are not protected by this check.
+
+govulncheck still reports the advisory because v1 depends on jwt v3, which has no fixed release. v2 uses `github.com/golang-jwt/jwt/v5`, which has the fix.
 
 Key differences include:
 
