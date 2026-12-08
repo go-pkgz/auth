@@ -177,25 +177,23 @@ func TestAuthJWTRefreshConcurrentWithCache(t *testing.T) {
 
 	a := makeTestAuth(t)
 	a.JWTService.(*token.Service).TokenDuration = time.Minute
-	server := httptest.NewServer(makeTestMux(t, &a, true))
+	mux := makeTestMux(t, &a, true)
+	server := httptest.NewServer(mux)
 	defer server.Close()
 
 	var refreshCount atomic.Int32
 	a.RefreshCache = newTestRefreshCache()
+	// served in-process: loopback connections can reset before the test server accepts them on macOS
 	sendExpired := func() {
-		jar, err := cookiejar.New(nil)
-		require.Nil(t, err)
-		client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
-		req, err := http.NewRequest("GET", server.URL+"/auth", http.NoBody)
-		require.NoError(t, err)
-
+		req := httptest.NewRequest("GET", "/auth", http.NoBody)
 		expiration := int(365 * 24 * time.Hour.Seconds()) //nolint
 		req.AddCookie(&http.Cookie{Name: "JWT", Value: testJwtExpired, HttpOnly: true, Path: "/",
 			MaxAge: expiration, Secure: false})
 		req.Header.Add("X-XSRF-TOKEN", "random id")
 
-		resp, err := client.Do(req)
-		require.NoError(t, err)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		resp := rec.Result()
 		assert.Equal(t, 201, resp.StatusCode)
 
 		cookies := resp.Cookies()
