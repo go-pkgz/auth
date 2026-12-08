@@ -45,6 +45,7 @@
 - When reproducing CI lint, use the pinned `v2.15.0` command above, not the globally installed `golangci-lint` binary unless its version matches CI.
 - Many tests bind fixed localhost ports: 8089 and 18084 (dev provider) in `auth_test.go`, and ports from 8691-8696 and 8961-8998 in the `provider/` packages. `-p 1` serialises the packages of one `go test` run only; these tests still fail while another process holds one of those ports. The dev and custom server provider tests take their ports from the kernel.
 - `go test ./...` in the root includes Mongo tests only when `ENABLE_MONGO_TESTS=true`; without it, CI-only Mongo coverage may not run locally.
+- On macOS, loopback connections to an `httptest.NewServer` can reset before the server accepts them during a burst of about 100 concurrent requests. For handler concurrency tests, call `mux.ServeHTTP` with a separate `httptest.NewRecorder` per request. See `TestAuthJWTRefreshConcurrentWithCache`.
 
 ## Release
 
