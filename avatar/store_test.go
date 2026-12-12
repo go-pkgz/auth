@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,6 +26,7 @@ func TestAvatarStore_Migrate(t *testing.T) {
 
 	// prep gridfs
 	pgfs := prepGFStore(t)
+	defer pgfs.Close()
 
 	// write to localfs
 	_, err = plocal.Put("user1", strings.NewReader("some picture bin data 1"))
@@ -83,9 +86,22 @@ func TestStore_NewStore(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+			defer res.Close()
 			assert.Equal(t, tt.res, res.String())
 		})
 	}
+}
+
+func TestStore_NewStoreMongoPingFailureDisconnects(t *testing.T) {
+	// regression: a failed ping left the mongo client and its monitor goroutines running
+	before := runtime.NumGoroutine()
+	_, err := NewStore("mongodb://127.0.0.1:1/test?serverSelectionTimeoutMS=200")
+	require.Error(t, err)
+	after := runtime.NumGoroutine()
+	for deadline := time.Now().Add(3 * time.Second); after > before && time.Now().Before(deadline); after = runtime.NumGoroutine() {
+		time.Sleep(50 * time.Millisecond)
+	}
+	assert.LessOrEqual(t, after, before)
 }
 
 func TestStore_parseExtMongoURI(t *testing.T) {
