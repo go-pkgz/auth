@@ -108,6 +108,20 @@ func TestAuthJWTCookie(t *testing.T) {
 	})
 }
 
+func TestAuthJWTCookieAfterForeignCookie(t *testing.T) {
+	a := makeTestAuth(t)
+	mux := makeTestMux(t, &a, true)
+
+	req := httptest.NewRequest("GET", "/auth", http.NoBody)
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: "foreign"})
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: testJwtValid})
+	req.Header.Add("X-XSRF-TOKEN", "random id")
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	assert.Equal(t, 201, rr.Code)
+	assert.Empty(t, rr.Result().Cookies(), "the session cookies stay")
+}
+
 func TestAuthJWTHeader(t *testing.T) {
 	a := makeTestAuth(t)
 	server := httptest.NewServer(makeTestMux(t, &a, true))
