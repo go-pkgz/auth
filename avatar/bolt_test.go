@@ -3,16 +3,33 @@ package avatar
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 var testDB = "/tmp/test-remark-avatars.db"
+
+func TestNewBoltDBReleasesLockOnInitError(t *testing.T) {
+	fileName := filepath.Join(t.TempDir(), "avatars.db")
+	store, err := NewBoltDB(fileName, bolt.Options{})
+	require.NoError(t, err)
+	require.NoError(t, store.Close())
+
+	_, err = NewBoltDB(fileName, bolt.Options{ReadOnly: true})
+	require.ErrorIs(t, err, bolterrors.ErrDatabaseReadOnly)
+
+	store, err = NewBoltDB(fileName, bolt.Options{Timeout: 100 * time.Millisecond})
+	require.NoError(t, err, "failed initialization should release the database lock")
+	require.NoError(t, store.Close())
+}
 
 func TestBoltDB_PutAndGet(t *testing.T) {
 	var b Store

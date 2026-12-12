@@ -36,6 +36,7 @@ func NewBoltDB(fileName string, options bolt.Options) (*BoltDB, error) {
 		return nil
 	})
 	if err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to initialize boltdb db %q buckets: %w", fileName, err)
 	}
 	return &BoltDB{db: db, fileName: fileName}, nil
