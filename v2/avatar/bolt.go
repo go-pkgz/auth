@@ -83,11 +83,12 @@ func (b *BoltDB) Get(avatarID string) (reader io.ReadCloser, size int, err error
 
 // ID returns a fingerprint of the avatar content.
 func (b *BoltDB) ID(avatarID string) (id string) {
-	data := []byte{}
 	err := b.db.View(func(tx *bolt.Tx) error {
-		if data = tx.Bucket([]byte(metasBktName)).Get([]byte(avatarID)); data == nil {
+		data := tx.Bucket([]byte(metasBktName)).Get([]byte(avatarID))
+		if data == nil {
 			return fmt.Errorf("can't load avatar's id for %s", avatarID)
 		}
+		id = string(data) // copy while the transaction is open, bolt reuses the memory after it ends
 		return nil
 	})
 
@@ -96,7 +97,7 @@ func (b *BoltDB) ID(avatarID string) (id string) {
 		return encodeID(avatarID)
 	}
 
-	return string(data)
+	return id
 }
 
 // Remove avatar from bolt
