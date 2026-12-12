@@ -46,6 +46,7 @@
 - Many tests bind fixed localhost ports: 8089 and 18084 (dev provider) in `auth_test.go`, and ports from 8691-8696 and 8961-8998 in the `provider/` packages. `-p 1` serialises the packages of one `go test` run only; these tests still fail while another process holds one of those ports. The dev and custom server provider tests take their ports from the kernel.
 - `go test ./...` in the root includes Mongo tests only when `ENABLE_MONGO_TESTS=true`; without it, CI-only Mongo coverage may not run locally.
 - On macOS, loopback connections to an `httptest.NewServer` can reset before the server accepts them during a burst of about 100 concurrent requests. For handler concurrency tests, call `mux.ServeHTTP` with a separate `httptest.NewRecorder` per request. See `TestAuthJWTRefreshConcurrentWithCache`.
+- `TestStore_NewStoreMongoPingFailureDisconnects` (root and v2 `avatar/`) compares `runtime.NumGoroutine` with a baseline. Every avatar test that opens a mongo store must close it, or leaked clients' heartbeat goroutines skew the count when `ENABLE_MONGO_TESTS=true`. Poll such counts in a plain loop: testify's `Eventually` runs its condition in an extra goroutine.
 
 ## Release
 
