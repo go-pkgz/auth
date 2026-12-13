@@ -108,6 +108,20 @@ func TestAuthJWTCookie(t *testing.T) {
 	})
 }
 
+func TestAuthJWTCookieAfterForeignCookie(t *testing.T) {
+	a := makeTestAuth(t)
+	mux := makeTestMux(t, &a, true)
+
+	req := httptest.NewRequest("GET", "/auth", http.NoBody)
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: "foreign"})
+	req.AddCookie(&http.Cookie{Name: "JWT", Value: testJwtValid})
+	req.Header.Add("X-XSRF-TOKEN", "random id")
+	rr := httptest.NewRecorder()
+	mux.ServeHTTP(rr, req)
+	assert.Equal(t, 201, rr.Code)
+	assert.Empty(t, rr.Result().Cookies(), "the session cookies stay")
+}
+
 func TestAuthJWTHeader(t *testing.T) {
 	a := makeTestAuth(t)
 	server := httptest.NewServer(makeTestMux(t, &a, true))
@@ -949,6 +963,82 @@ func TestAuthRejectionKeepsCookiesOfAnotherToken(t *testing.T) {
 					assert.Equal(t, map[string]bool{"JWT": true, "XSRF-TOKEN": true}, expired)
 				})
 			}
+		}
+	}
+}
+
+func TestAuthRejectionWithSeveralJWTCookies(t *testing.T) {
+	a := makeTestAuth(t)
+	svc, ok := a.JWTService.(*token.Service)
+	require.True(t, ok)
+	tokenFor := func(base, id string) string {
+		c, err := svc.Parse(base)
+		require.NoError(t, err)
+		c.ID = id
+		tkn, err := svc.Token(c)
+		require.NoError(t, err)
+		return tkn
+	}
+	own := tokenFor(testJwtValid, "own")
+	blocked := tokenFor(testJwtValid, "blocked")
+	wrongProvider := tokenFor(testJwtValidWrongProvider, "wrong-provider")
+	validator := token.ValidatorFunc(func(tkn string, _ token.Claims) bool { return tkn != blocked })
+
+	tbl := []struct {
+		name    string
+		cookies []string
+		xsrf    string
+		header  string // token in the X-JWT header
+		query   string // token in the query
+		ok      bool   // the token Get selects is accepted
+		reset   bool   // the response expires the auth cookies
+	}{
+		{name: "provider not allowed, later cookie", cookies: []string{own, wrongProvider}, xsrf: "wrong-provider"},
+		{name: "blocked by validator, later cookie", cookies: []string{own, blocked}, xsrf: "blocked"},
+		{name: "provider not allowed, first cookie", cookies: []string{wrongProvider, own}, xsrf: "wrong-provider",
+			reset: true},
+		{name: "blocked by validator, first cookie", cookies: []string{blocked, own}, xsrf: "blocked", reset: true},
+		{name: "blocked own cookie after another", cookies: []string{wrongProvider, blocked}, xsrf: "blocked"},
+		{name: "own cookie selected", cookies: []string{wrongProvider, own}, xsrf: "own", ok: true},
+		{name: "header token matches a later cookie", cookies: []string{own, blocked}, header: blocked, reset: true},
+		{name: "query token matches a later cookie", cookies: []string{own, wrongProvider}, query: wrongProvider,
+			reset: true},
+	}
+
+	for _, tt := range tbl {
+		for _, required := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, required=%v", tt.name, required), func(t *testing.T) {
+				a.Validator = validator
+				mux := makeTestMux(t, &a, required)
+				req := httptest.NewRequest("GET", "/auth", http.NoBody)
+				if tt.query != "" {
+					req = httptest.NewRequest("GET", "/auth?token="+tt.query, http.NoBody)
+				}
+				for _, c := range tt.cookies {
+					req.AddCookie(&http.Cookie{Name: "JWT", Value: c})
+				}
+				req.Header.Add("X-XSRF-TOKEN", tt.xsrf)
+				if tt.header != "" {
+					req.Header.Set("X-JWT", tt.header)
+				}
+				rr := httptest.NewRecorder()
+				mux.ServeHTTP(rr, req)
+
+				if required && !tt.ok {
+					assert.Equal(t, http.StatusUnauthorized, rr.Code)
+				} else {
+					assert.Equal(t, http.StatusCreated, rr.Code)
+				}
+				if !tt.reset {
+					assert.Empty(t, rr.Result().Cookies(), "the session cookies stay")
+					return
+				}
+				expired := map[string]bool{}
+				for _, c := range rr.Result().Cookies() {
+					expired[c.Name] = c.MaxAge < 0 && c.Value == ""
+				}
+				assert.Equal(t, map[string]bool{"JWT": true, "XSRF-TOKEN": true}, expired)
+			})
 		}
 	}
 }

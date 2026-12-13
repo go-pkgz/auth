@@ -540,6 +540,96 @@ func TestJWT_SetAndGetWithCookies(t *testing.T) {
 	t.Log(resp.Cookies())
 }
 
+func TestJWT_GetWithSeveralCookies(t *testing.T) {
+	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), JWTCookieName: jwtCustomCookieName,
+		XSRFHeaderKey: xsrfCustomHeaderKey})
+	tokenFor := func(id, name string) string {
+		c := testClaims
+		c.ID = id
+		c.Handshake = nil
+		u := *testClaims.User
+		u.Name = name
+		c.User = &u
+		tkn, err := j.Token(c)
+		require.NoError(t, err)
+		return tkn
+	}
+	first, second := tokenFor("id-first", "first"), tokenFor("id-second", "second")
+
+	other := NewService(Opts{SecretReader: SecretFunc(func(string) (string, error) { return "other secret", nil })})
+	otherSigned, err := other.Token(testClaims)
+	require.NoError(t, err)
+
+	handshakeClaims := testClaims
+	handshakeClaims.User = nil
+	handshake, err := j.Token(handshakeClaims)
+	require.NoError(t, err)
+
+	singleErr := func(v string) string {
+		req := httptest.NewRequest("GET", "/", http.NoBody)
+		req.AddCookie(&http.Cookie{Name: jwtCustomCookieName, Value: v})
+		_, _, getErr := j.Get(req)
+		require.Error(t, getErr)
+		return getErr.Error()
+	}
+
+	junk := func(n int) []string {
+		res := make([]string, n)
+		for i := range res {
+			res[i] = fmt.Sprintf("junk%d", i)
+		}
+		return res
+	}
+
+	tbl := []struct {
+		name        string
+		cookies     []string
+		xsrf        string
+		disableXSRF bool
+		wantToken   string
+		wantErr     string
+	}{
+		{name: "single cookie", cookies: []string{first}, xsrf: "id-first", wantToken: first},
+		{name: "single cookie, xsrf mismatch", cookies: []string{first}, xsrf: "id-second", wantErr: "xsrf mismatch"},
+		{name: "foreign cookie first", cookies: []string{"foreign", first}, xsrf: "id-first", wantToken: first},
+		{name: "empty cookie first", cookies: []string{"", first}, xsrf: "id-first", wantToken: first},
+		{name: "cookie signed with another secret first", cookies: []string{otherSigned, first}, xsrf: "id-first",
+			wantToken: first},
+		{name: "xsrf header matches the second", cookies: []string{first, second}, xsrf: "id-second", wantToken: second},
+		{name: "xsrf header matches neither", cookies: []string{first, second}, xsrf: "id-other", wantErr: "xsrf mismatch"},
+		{name: "no xsrf header", cookies: []string{"foreign", first, second}, disableXSRF: true, wantToken: first},
+		{name: "handshake after a foreign cookie", cookies: []string{"foreign", handshake}, wantToken: handshake},
+		{name: "valid cookie at the limit", cookies: append(junk(maxJWTCookies-1), first), xsrf: "id-first",
+			wantToken: first},
+		{name: "valid cookie past the limit", cookies: append(junk(maxJWTCookies), first), xsrf: "id-first",
+			wantErr: singleErr("junk0")},
+		{name: "no cookie parses", cookies: []string{"foreign", "junk"}, xsrf: "id-first", wantErr: singleErr("foreign")},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			j.DisableXSRF = tt.disableXSRF
+			req := httptest.NewRequest("GET", "/", http.NoBody)
+			for _, v := range tt.cookies {
+				req.AddCookie(&http.Cookie{Name: jwtCustomCookieName, Value: v})
+			}
+			if tt.xsrf != "" {
+				req.Header.Set(xsrfCustomHeaderKey, tt.xsrf)
+			}
+			claims, tkn, err := j.Get(req)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantToken, tkn)
+			want, err := j.Parse(tt.wantToken)
+			require.NoError(t, err)
+			assert.Equal(t, want.ID, claims.ID)
+		})
+	}
+}
+
 func TestJWT_SetAndGetWithXsrfMismatch(t *testing.T) {
 	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), SecureCookies: false,
 		TokenDuration: time.Hour, CookieDuration: days31,
