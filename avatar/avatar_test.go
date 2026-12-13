@@ -2,6 +2,7 @@ package avatar
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"fmt"
@@ -10,12 +11,15 @@ import (
 	"io"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -707,9 +711,19 @@ func TestAvatar_GetGravatarURL(t *testing.T) {
 	}
 }
 
+// the gravatar check ends with its context, so a login whose deadline passed doesn't wait on gravatar
+func TestGetGravatarURLContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	st := time.Now()
+	_, err := GetGravatarURLContext(ctx, "user@example.com")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Less(t, time.Since(st), time.Second)
+}
+
 func TestAvatar_Retry(t *testing.T) {
 	i := 0
-	err := retry(5, time.Millisecond, func() error {
+	err := retry(5, time.Millisecond, 0, func() error {
 		if i == 3 {
 			return nil
 		}
@@ -719,12 +733,66 @@ func TestAvatar_Retry(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 3, i)
 
-	st := time.Now()
-	err = retry(5, time.Millisecond, func() error {
-		return fmt.Errorf("err")
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		st := time.Now()
+		err := retry(5, 50*time.Millisecond, 0, func() error {
+			calls++
+			return fmt.Errorf("err")
+		})
+		assert.Error(t, err)
+		assert.Equal(t, 5, calls)
+		assert.Equal(t, 200*time.Millisecond, time.Since(st), "a wait between the calls, none after the last")
+
+		calls = 0
+		st = time.Now()
+		err = retry(5, 100*time.Millisecond, 250*time.Millisecond, func() error {
+			calls++
+			return fmt.Errorf("err")
+		})
+		assert.Error(t, err)
+		assert.Equal(t, 3, calls, "no wait that would end past the budget")
+		assert.Equal(t, 200*time.Millisecond, time.Since(st))
 	})
-	assert.Error(t, err)
-	assert.True(t, time.Since(st) >= time.Microsecond*5)
+}
+
+// a picture server that fails at once and then stalls makes Put fall back to an identicon within the client's
+// timeout, not within a timeout for each attempt
+func TestAvatar_PutStalledRetryWithinTimeout(t *testing.T) {
+	var reqs atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if reqs.Add(1) == 1 { // the first attempt fails at once
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err == nil {
+				_ = conn.Close()
+			}
+			return
+		}
+		<-r.Context().Done() // the next one stalls until the client gives up
+	}))
+	defer srv.Close()
+
+	p := Proxy{Store: NewNoOp(), RoutePath: "/avatar", L: logger.NoOp}
+	st := time.Now()
+	_, err := p.Put(token.User{ID: "user1", Picture: srv.URL + "/pic.png"}, &http.Client{Timeout: 2 * time.Second})
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, reqs.Load(), int32(2), "the failed attempt was retried")
+	// a second attempt with a timeout of its own would end after the 1s wait plus 2s
+	assert.Less(t, time.Since(st), 2800*time.Millisecond, "the attempts share the timeout")
+}
+
+// a picture server that fails at once makes Put fall back to an identicon within the client's timeout
+func TestAvatar_PutFallsBackWithinTimeout(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close()) // nothing listens there, every fetch fails at once
+
+	p := Proxy{Store: NewNoOp(), RoutePath: "/avatar", L: logger.NoOp}
+	st := time.Now()
+	_, err = p.Put(token.User{ID: "user1", Picture: "http://" + addr + "/pic.png"}, &http.Client{Timeout: 1500 * time.Millisecond})
+	require.NoError(t, err)
+	assert.Less(t, time.Since(st), 1500*time.Millisecond, "the retries stay within the timeout")
 }
 
 // assertStoredImage checks the file holds a square image of the expected side, which is what an

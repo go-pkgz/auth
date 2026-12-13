@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -619,6 +620,69 @@ func TestOauth2LoginRejectsFailedUserInfo(t *testing.T) {
 			defer logMu.Unlock()
 			assert.Contains(t, logBuf.String(), tt.wantLog)
 		})
+	}
+}
+
+// the user info request ends with the callback request: a provider still answering when the caller gives up on
+// the callback doesn't keep the sign-in running
+func TestOauth2CallbackStopsWithRequest(t *testing.T) {
+	infoEnded := make(chan error, 1)
+	cancelCallback := make(chan context.CancelFunc, 1)
+	var loginURL string
+	oauthURL := serveLocal(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/login/oauth/authorize"):
+			http.Redirect(w, r, loginURL+"/callback?code=g0ZGZmNjVmOWI&state="+r.URL.Query().Get("state"), http.StatusFound)
+		case strings.HasPrefix(r.URL.Path, "/login/oauth/access_token"):
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			_, _ = w.Write([]byte(`{"access_token":"MTQ0NjJkZmQ5OTM2NDE1ZTZjNGZmZjI3","token_type":"bearer"}`))
+		case strings.HasPrefix(r.URL.Path, "/user"):
+			(<-cancelCallback)() // the caller gives up on the callback while the provider is answering
+			select {
+			case <-r.Context().Done(): // the sign-in gave up on the request
+				infoEnded <- r.Context().Err()
+			case <-time.After(10 * time.Second):
+				infoEnded <- errors.New("the user info request was left running")
+			}
+		}
+	}))
+
+	prov := Oauth2Handler{
+		name:     "mock",
+		endpoint: oauth2.Endpoint{AuthURL: oauthURL + "/login/oauth/authorize", TokenURL: oauthURL + "/login/oauth/access_token"},
+		infoURL:  oauthURL + "/user",
+		mapUser: func(data UserData, _ []byte) token.User {
+			return token.User{ID: "mock_" + data.Value("id"), Name: data.Value("name")}
+		},
+	}
+	jwtService := token.NewService(token.Opts{SecretReader: token.SecretFunc(mockKeyStore), SecureCookies: false,
+		TokenDuration: time.Hour, CookieDuration: days31})
+	prov = initOauth2Handler(Params{URL: "url", Cid: "cid", Csecret: "csecret", JwtService: jwtService,
+		Issuer: "remark42", AvatarSaver: &mockAvatarSaver{}, L: logger.NoOp}, prov)
+	svc := Service{Provider: prov}
+	loginURL = serveLocal(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/callback") {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			cancelCallback <- cancel
+			r = r.WithContext(ctx)
+		}
+		svc.Handler(w, r)
+	}))
+
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	client := &http.Client{Jar: jar, Timeout: 15 * time.Second}
+	resp, err := client.Get(loginURL + "/login?site=remark")
+	require.NoError(t, err)
+	assert.NoError(t, resp.Body.Close())
+	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode)
+
+	select {
+	case err := <-infoEnded:
+		require.ErrorIs(t, err, context.Canceled, "the user info request ends when the callback is given up")
+	case <-time.After(15 * time.Second):
+		t.Fatal("the user info request didn't end")
 	}
 }
 

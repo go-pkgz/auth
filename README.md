@@ -218,6 +218,7 @@ In JSON (the token, `/auth/user` and the login responses) the keys are `name`, `
 Direct links to avatars won't survive any real-life usage if they linked from a public page. For example, page [like this](https://remark42.com/demo/) may have hundreds of avatars and, most likely, will trigger throttling on provider's side. To eliminate such restriction `auth` library provides an automatic proxy
 
 - On each login the proxy will retrieve user's picture and save it to `AvatarStore`. Pictures that fail to load, exceed 10 MiB or 16 megapixels, or are not PNG, JPEG, GIF or WebP are replaced by the identicon
+- A failed fetch is tried up to five times, within the timeout of the client the provider passes, five seconds for the built-in providers. When the login request has a deadline, set by a timeout middleware for example, the picture gets at most half of the time left, so the login can finish with the identicon instead
 - For OAuth2 providers the proxy sends the user's access token with the picture request only when the picture is on the scheme, host and port of the provider's user info URL, as with the Microsoft Graph photo; a picture on any other host, including one reached by a redirect, is fetched without it
 - Local (proxied) link to avatar included in user's info (jwt token)
 - API for avatar removal provided as a part of `AvatarStore`
@@ -506,7 +507,7 @@ In order to add a new oauth2 provider following input is required:
 	> avatar saver sent the user's access token with every request to any address. Since those versions
 	> it sends the token only to the scheme, host and port of `InfoURL`. A picture on another origin that
 	> needs the token now gets an identicon from the default avatar proxy, and a custom `AvatarSaver`
-	> that returns that fetch error fails the login with 500. The client also has a five-second timeout per fetch attempt.
+	> that returns that fetch error fails the login with 500. The client also has a five-second timeout, shared by its fetch attempts.
 
 	> **Behaviour change for custom providers:** up to v1.30.1 and v2.6.1, the user info request could
 	> follow a redirect to another origin and sent the access token on each followed hop. Since the

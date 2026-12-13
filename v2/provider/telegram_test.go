@@ -2,6 +2,7 @@ package provider
 
 import (
 	"context"
+	"crypto/sha1"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -425,7 +426,7 @@ func TestTelegramLoginHandler_DoesNotOverwriteSavedAvatar(t *testing.T) {
 		tok: {expires: time.Now().Add(time.Hour)},
 	}
 
-	updates := &telegramUpdate{}
+	updates := &wideUpdate{}
 	require.NoError(t, json.Unmarshal(fmt.Appendf(nil, getUpdatesResp, tok), updates))
 	th.processUpdates(context.Background(), updates)
 
@@ -488,7 +489,7 @@ func TestTelegramProcessUpdates_BotTokenNeverInUserPicture(t *testing.T) {
 		tok: {expires: time.Now().Add(time.Hour)},
 	}
 
-	updates := &telegramUpdate{}
+	updates := &wideUpdate{}
 	err := json.Unmarshal(fmt.Appendf(nil, getUpdatesResp, tok), updates)
 	require.NoError(t, err)
 
@@ -538,7 +539,7 @@ func TestTelegramProcessUpdates_RequestOutcome(t *testing.T) {
 			th := &TelegramHandler{ProviderName: "telegram", Telegram: m, L: logger.NoOp, SuccessMsg: "ok", ErrorMsg: "failed"}
 			th.requests.data = map[string]tgAuthRequest{tok: {expires: time.Now().Add(tt.expires)}}
 
-			updates := &telegramUpdate{}
+			updates := &wideUpdate{}
 			require.NoError(t, json.Unmarshal(fmt.Appendf(nil, getUpdatesResp, tok), updates))
 			th.processUpdates(context.Background(), updates)
 
@@ -593,7 +594,7 @@ func TestTelegramProcessUpdates_ChatIDAttribute(t *testing.T) {
 			}
 			th.requests.data = map[string]tgAuthRequest{tok: {expires: time.Now().Add(time.Hour)}}
 
-			updates := &telegramUpdate{}
+			updates := &wideUpdate{}
 			require.NoError(t, json.Unmarshal(fmt.Appendf(nil, getUpdatesResp, tok), updates))
 			th.processUpdates(context.Background(), updates)
 
@@ -629,6 +630,110 @@ func TestTelegramProcessUpdates_ChatIDAttribute(t *testing.T) {
 			assert.Equal(t, "313131313", claims.User.StrAttr(tt.attr))
 		})
 	}
+}
+
+// the chat ID of TelegramAPI's GetUpdates result goes into its Send as it is, as callers of the interface do
+func TestTelegramAPI_UpdateChatIDFeedsSend(t *testing.T) {
+	var sentTo int
+	var api TelegramAPI = &TelegramAPIMock{
+		GetUpdatesFunc: func(context.Context) (*telegramUpdate, error) {
+			upd := &telegramUpdate{}
+			err := json.Unmarshal([]byte(`{"result":[{"update_id":1,"message":{"chat":{"id":313131313}}}]}`), upd)
+			return upd, err
+		},
+		SendFunc: func(_ context.Context, id int, _ string) error { sentTo = id; return nil },
+	}
+	upd, err := api.GetUpdates(context.Background())
+	require.NoError(t, err)
+	require.NoError(t, api.Send(context.Background(), upd.Result[0].Message.Chat.ID, "ok"))
+	assert.Equal(t, 313131313, sentTo)
+}
+
+// a chat ID wider than 32 bits is decoded, answered and stored whole, also on a 32-bit platform
+func TestTelegramProcessUpdates_WideChatID(t *testing.T) {
+	const chatID = "9007199254740001"
+	var mu sync.Mutex
+	var sentTo, photosOf []string
+	api, cleanup := prepareTgAPI(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case strings.Contains(r.URL.Path, "sendMessage"):
+			sentTo = append(sentTo, r.URL.Query().Get("chat_id"))
+			_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+		case strings.Contains(r.URL.Path, "getUserProfilePhotos"):
+			photosOf = append(photosOf, r.URL.Query().Get("user_id"))
+			_, _ = w.Write([]byte(`{"ok":true,"result":{"photos":[]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+		}
+	})
+	defer cleanup()
+
+	const tok = "registered-token"
+	th := &TelegramHandler{ProviderName: "telegram", ChatIDAttribute: "telegram_chat_id", Telegram: api, L: logger.NoOp,
+		SuccessMsg: "ok"}
+	th.requests.data = map[string]tgAuthRequest{tok: {expires: time.Now().Add(time.Hour)}}
+	require.NoError(t, th.ProcessUpdate(context.Background(),
+		`{"result":[{"update_id":1,"message":{"chat":{"id":`+chatID+`,"first_name":"Joe","type":"private"},"text":"/start `+tok+`"}}]}`))
+
+	mu.Lock()
+	assert.Equal(t, []string{chatID}, sentTo)
+	assert.Equal(t, []string{chatID}, photosOf)
+	mu.Unlock()
+	user, err := th.checkToken(tok)
+	require.NoError(t, err)
+	assert.Equal(t, chatID, user.StrAttr("telegram_chat_id"))
+	assert.Equal(t, "telegram_"+authtoken.HashID(sha1.New(), chatID), user.ID)
+}
+
+// without Run, concurrent logins ask Telegram for the bot name once, and a failed lookup is tried again
+func TestTelegramLoginHandler_BotNameLookup(t *testing.T) {
+	var calls atomic.Int32
+	failFirst := true
+	m := &TelegramAPIMock{BotInfoFunc: func(context.Context) (*botInfo, error) {
+		calls.Add(1)
+		time.Sleep(20 * time.Millisecond) // keep the lookup in flight while the other logins arrive
+		if failFirst {
+			failFirst = false
+			return nil, errors.New("telegram is down")
+		}
+		return &botInfo{Username: "my_auth_bot"}, nil
+	}}
+	tg := &TelegramHandler{ProviderName: "telegram", L: logger.NoOp, Telegram: m}
+	require.NoError(t, tg.ProcessUpdate(context.Background(), `{"result":[]}`))
+
+	login := func() (int, string) {
+		w := httptest.NewRecorder()
+		tg.LoginHandler(w, httptest.NewRequest("GET", "/", http.NoBody))
+		var resp struct {
+			Bot string `json:"bot"`
+		}
+		_ = json.Unmarshal(w.Body.Bytes(), &resp)
+		return w.Code, resp.Bot
+	}
+
+	code, _ := login()
+	require.Equal(t, http.StatusInternalServerError, code, "the failed lookup fails the login")
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			code, bot := login()
+			assert.Equal(t, http.StatusOK, code)
+			assert.Equal(t, "my_auth_bot", bot)
+		})
+	}
+	wg.Wait()
+	assert.Equal(t, int32(2), calls.Load(), "one failed lookup, then one for all the concurrent logins")
+}
+
+// a Run that fails to get the bot info doesn't keep ProcessUpdate refusing updates
+func TestTelegramRunFailedBotInfo(t *testing.T) {
+	m := &TelegramAPIMock{BotInfoFunc: func(context.Context) (*botInfo, error) { return nil, errors.New("telegram is down") }}
+	tg := &TelegramHandler{ProviderName: "telegram", L: logger.NoOp, Telegram: m}
+	require.EqualError(t, tg.Run(context.Background()), "failed to fetch bot info: telegram is down")
+	assert.NoError(t, tg.ProcessUpdate(context.Background(), `{"result":[]}`))
 }
 
 func TestTelegramLogout(t *testing.T) {

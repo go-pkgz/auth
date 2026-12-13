@@ -154,6 +154,69 @@ func TestDevProviderUserNameWithQuotes(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("http://127.0.0.1:%d/avatar?user=%s", devPort, url.QueryEscape(name)), claims.User.Picture)
 }
 
+// two logins overlapping in the interactive mode each get the name chosen in their own form
+func TestDevProviderOverlappingLogins(t *testing.T) {
+	router := http.NewServeMux()
+	authURL := serveLocal(t, router)
+	devPort := freePort(t)
+	params := Params{Cid: "cid", Csecret: "csecret", URL: authURL, L: logger.NoOp, Port: devPort,
+		JwtService: token.NewService(token.Opts{
+			SecretReader:   token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+			TokenDuration:  time.Hour,
+			CookieDuration: time.Hour * 24 * 31,
+		}),
+	}
+	devProvider := NewDev(params)
+	s := Service{Provider: devProvider}
+	devOauth2Srv := DevAuthServer{Provider: devProvider, L: logger.NoOp}
+	router.Handle("/auth/dev/", http.HandlerFunc(s.Handler))
+	go devOauth2Srv.Run(t.Context())
+	defer devOauth2Srv.Shutdown()
+	require.Eventually(t, func() bool {
+		r, e := http.Get(fmt.Sprintf("http://127.0.0.1:%d/avatar?user=x", devPort))
+		if e != nil {
+			return false
+		}
+		_ = r.Body.Close()
+		return true
+	}, 5*time.Second, 50*time.Millisecond, "dev server did not start")
+
+	// each login stops at the redirect to its callback, so both names are chosen before either callback runs
+	chooseName := func(name string) (*http.Client, string) {
+		jar, err := cookiejar.New(nil)
+		require.NoError(t, err)
+		client := &http.Client{Jar: jar, Timeout: 5 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		resp, err := client.Get(authURL + "/auth/dev/login?site=my-test-site")
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		resp, err = client.Get(resp.Header.Get("Location") + "&username=" + url.QueryEscape(name))
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		require.Equal(t, http.StatusFound, resp.StatusCode)
+		return client, resp.Header.Get("Location")
+	}
+	signedInAs := func(client *http.Client, callback string) string {
+		resp, err := client.Get(callback)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		for _, c := range resp.Cookies() {
+			if c.Name == "JWT" {
+				claims, err := params.JwtService.Parse(c.Value)
+				require.NoError(t, err)
+				return claims.User.Name
+			}
+		}
+		t.Fatalf("no JWT cookie, status %d", resp.StatusCode)
+		return ""
+	}
+
+	alice, aliceCallback := chooseName("alice")
+	bob, bobCallback := chooseName("bob")
+	assert.Equal(t, "alice", signedInAs(alice, aliceCallback))
+	assert.Equal(t, "bob", signedInAs(bob, bobCallback))
+}
+
 func TestDevProviderLoginForm(t *testing.T) {
 	devPort := freePort(t)
 	params := Params{Cid: "cid", Csecret: "csecret", URL: "http://127.0.0.1:8080", L: logger.Std, Port: devPort}

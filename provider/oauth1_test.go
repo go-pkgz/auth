@@ -1,12 +1,14 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -561,4 +563,35 @@ func prepOauth1Test(t *testing.T, loginPort, authPort int, paramOpts ...func(*Pa
 		assert.NoError(t, ts.Close())
 		assert.NoError(t, oauth.Close())
 	}
+}
+
+// oauth1 token requests take no context, so a deadline on the request becomes the client's timeout
+func TestOauth1TokenClient(t *testing.T) {
+	plain := httptest.NewRequest("GET", "/login", http.NoBody)
+	client := &http.Client{Timeout: 5 * time.Second}
+	assert.Same(t, client, tokenClient(plain, client), "no deadline, the client as it is")
+	assert.Nil(t, tokenClient(plain, nil), "no deadline, the default client")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r := plain.WithContext(ctx)
+	got := tokenClient(r, client)
+	assert.LessOrEqual(t, got.Timeout, 2*time.Second)
+	assert.Greater(t, got.Timeout, time.Second)
+	assert.Equal(t, 5*time.Second, client.Timeout, "the configured client is not changed")
+	assert.LessOrEqual(t, tokenClient(r, nil).Timeout, 2*time.Second, "the default client gets the deadline too")
+
+	// without a client of its own oauth1 uses http.DefaultClient, whose settings stay
+	origDefault := *http.DefaultClient
+	t.Cleanup(func() { *http.DefaultClient = origDefault })
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
+	http.DefaultClient.Timeout, http.DefaultClient.Jar = time.Second, jar
+	got = tokenClient(r, nil)
+	assert.Equal(t, time.Second, got.Timeout, "the default client's shorter timeout")
+	assert.Same(t, jar, got.Jar, "the default client's settings")
+
+	long, cancelLong := context.WithTimeout(context.Background(), time.Hour)
+	defer cancelLong()
+	assert.Equal(t, 5*time.Second, tokenClient(plain.WithContext(long), client).Timeout, "never longer than configured")
 }
