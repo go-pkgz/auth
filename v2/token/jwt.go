@@ -305,8 +305,9 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 
 	if j.PartitionedCookies {
 		// a pair written before the option was turned on is a different cookie to the browser and
-		// stays next to the partitioned one. It is sent first, so Get keeps reading it and the refresh
-		// in middleware keeps writing fresh claims into a partitioned pair nothing reads, until the
+		// stays next to the partitioned one. It is sent first, and Get reads it whenever the XSRF header
+		// carries its ID, as from a client that sends the first XSRF-TOKEN value, so the refresh in
+		// middleware keeps writing fresh claims into a partitioned pair nothing reads, until the
 		// legacy cookie runs out its CookieDuration. Expiring it moves the session over on the first
 		// refresh. The expiry goes before the live pair: a browser without CHIPS ignores Partitioned,
 		// so both address the same cookie there and the later header wins
@@ -328,6 +329,8 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 // When a user token is read from a cookie, XSRF protection requires the request header to match
 // the token claim ID (the value Set also writes to the XSRF cookie), unless DisableXSRF is set,
 // the request method is in XSRFIgnoreMethods, or the claims carry no user.
+// With several JWT cookies, Get uses the one whose claim ID equals the XSRF header, or else the
+// first that parses, out of the first eight.
 func (j *Service) Get(r *http.Request) (Claims, string, error) {
 
 	fromCookie := false

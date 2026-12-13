@@ -596,7 +596,7 @@ Restricting some users or some tokens is two step process:
 The process can be simplified by doing all checks directly in `Validator`, but depends on particular case such solution
 can be too expensive because `Validator` runs on each request as a part of auth middleware. In contrast, `ClaimsUpdater` called on token creation/refresh only.
 
-A block set by `ClaimsUpdater` applies from the next refresh of the user's token: the middleware passes the refreshed claims to the `Validator` before it writes the new cookies, so the request that carries the expired cookie token gets no user (`Auth` refuses it with 401, or with what `Opts.ErrorHandler` answers, and `Trace` serves it anonymously) and its cookies are cleared. That is at most one token lifetime after the block, see [Token lifetime](#token-lifetime). With `Opts.RefreshCache`, claims refreshed before the block are served from the cache for the same expired token until they expire or the cache drops them, whichever comes first, which keeps the same bound.
+A block set by `ClaimsUpdater` applies from the next refresh of the user's token: the middleware passes the refreshed claims to the `Validator` before it writes the new cookies, so the request that carries the expired cookie token gets no user (`Auth` refuses it with 401, or with what `Opts.ErrorHandler` answers, and `Trace` serves it anonymously) and its cookies are cleared, unless that token came from a later one of several JWT cookies (see [Other ways to authenticate](#other-ways-to-authenticate)). That is at most one token lifetime after the block, see [Token lifetime](#token-lifetime). With `Opts.RefreshCache`, claims refreshed before the block are served from the cache for the same expired token until they expire or the cache drops them, whichever comes first, which keeps the same bound.
 
 ### Linking an anonymous user after login
 
@@ -752,6 +752,8 @@ In addition to the primary method (i.e. JWT cookie with XSRF header) there are t
 3. Basic access authentication, for more details see below [Basic authentication](#basic-authentication).
 
 When a request carries more than one token, the query parameter is used first, then the header, then the cookie. With `Opts.DisableJWTQuery` the query parameter is never read. Tokens from the header or the query are not XSRF-checked, and they are rejected once expired, while an expired cookie token is refreshed.
+
+A request can also carry several JWT cookies: the browser sends every cookie it holds under that name, so a site on the parent domain that sets its own `JWT` cookie adds a second one, often ahead of the service's. With several, `Get` parses the first eight and uses the one whose claim ID equals the XSRF header, or else the first that parses, and the XSRF check then compares the header with that token. When the auth middleware rejects a token taken from a later one of these cookies, it leaves the cookies in place: the rejected cookie may belong to the other site, and expiring this service's cookies would sign the user out while it stays. Services that share the signing secret and the cookie name accept each other's tokens, so when the XSRF header selects the other service's expired token, the refresh writes that token's user into this service's cookies.
 
 ### Basic authentication
 
@@ -1157,7 +1159,7 @@ below covers it while that content cannot run script. Two behaviours of the libr
   logout of an oauth2, oauth1 or Apple provider accepts a valid token there in place of the
   session cookie and its XSRF header. A token there that `Opts.Validator` or the provider check
   rejects leaves the cookies of the request alone: the auth middleware expires the cookies only
-  when the rejected token is the request's own session cookie, so a link carrying a blocked token
+  when the rejected token is one of the request's own JWT cookies, so a link carrying a blocked token
   does not sign out whoever opens it. If the application does not need a session token in the URL,
   set `Opts.DisableJWTQuery`: the auth middleware and the logout handlers then never read a token
   from the query. The verified and Telegram logins keep reading their confirmation token from a
