@@ -8,8 +8,8 @@
 | `cd v2 && go test -p 1 ./...` | Run the `github.com/go-pkgz/auth/v2` module tests. |
 | `go test -timeout=60s -v -race -p 1 -covermode=atomic -coverprofile=$GITHUB_WORKSPACE/profile.cov ./...` | Root-module CI test command from `.github/workflows/ci.yml`. |
 | `cd v2 && go test -timeout=60s -v -race -p 1 -covermode=atomic -coverprofile=$GITHUB_WORKSPACE/profile.cov ./...` | v2-module CI test command from `.github/workflows/ci-v2.yml`. |
-| `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --max-issues-per-linter=0 --max-same-issues=0` | Reproduce root-module CI lint locally. |
-| `cd v2 && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0 run --config ../.golangci.yml --max-issues-per-linter=0 --max-same-issues=0` | Reproduce v2-module CI lint locally. |
+| `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --max-issues-per-linter=0 --max-same-issues=0` | Reproduce root-module CI lint locally. |
+| `cd v2 && go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --config ../.golangci.yml --max-issues-per-linter=0 --max-same-issues=0` | Reproduce v2-module CI lint locally. |
 | `~/.claude/format.sh` | Format Go code when available; it runs gofmt/goimports. |
 | `gofmt -w <files>` and `goimports -w <files>` | Format Go code. |
 
@@ -25,7 +25,7 @@
 
 ## CI and Lint Notes
 
-- CI pins golangci-lint through GitHub Actions (`golangci/golangci-lint-action@v9` with `version: v2.15.0` in `.github/workflows/ci*.yml`). Newer local `golangci-lint` versions can report extra `gosec` findings that CI does not enforce.
+- CI pins golangci-lint through GitHub Actions (`golangci/golangci-lint-action@v9` with `version: v2.16.0` in `.github/workflows/ci*.yml`). Newer local `golangci-lint` versions can report extra `gosec` findings that CI does not enforce.
 - Root CI (`.github/workflows/ci.yml`) ignores `v2/**`, `_example/**`, and `ci-v2.yml`; v2 CI (`.github/workflows/ci-v2.yml`) runs only for `v2/**`, `_example/**`, and `ci-v2.yml` changes.
 - Mongo-backed tests run in CI with `ENABLE_MONGO_TESTS=true` after `wbari/start-mongoDB@v0.2` starts MongoDB 6.0.
 - The workflow coverage step currently installs `github.com/mattn/goveralls@latest` with `COVERALLS_TOKEN=${{ secrets.GITHUB_TOKEN }}`; security reviews should keep checking this supply-chain path.
@@ -42,7 +42,7 @@
 ## Testing Gotchas
 
 - Run root and v2 tests separately; `go test ./...` from the root does not test the separate `v2` module.
-- When reproducing CI lint, use the pinned `v2.15.0` command above, not the globally installed `golangci-lint` binary unless its version matches CI.
+- When reproducing CI lint, use the pinned `v2.16.0` command above, not the globally installed `golangci-lint` binary unless its version matches CI.
 - Many tests bind fixed localhost ports: 8089 and 18084 (dev provider) in `auth_test.go`, and ports from 8691-8696 and 8961-8998 in the `provider/` packages. `-p 1` serialises the packages of one `go test` run only; these tests still fail while another process holds one of those ports. The dev and custom server provider tests take their ports from the kernel.
 - `go test ./...` in the root includes Mongo tests only when `ENABLE_MONGO_TESTS=true`; without it, CI-only Mongo coverage may not run locally.
 - On macOS, loopback connections to an `httptest.NewServer` can reset before the server accepts them during a burst of about 100 concurrent requests. For handler concurrency tests, call `mux.ServeHTTP` with a separate `httptest.NewRecorder` per request. See `TestAuthJWTRefreshConcurrentWithCache`.

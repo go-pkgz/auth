@@ -1,7 +1,10 @@
 package provider
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -190,23 +193,63 @@ func TestLogSummaries(t *testing.T) {
 	assert.NotContains(t, summary, "https://example.com")
 }
 
+// with a deadline on the request, the picture fetch gets half of the time left, and no more than the client allows
+func TestSetAvatarBudget(t *testing.T) {
+	var gotTimeout time.Duration
+	saver := avatarSaverFunc(func(u token.User, client *http.Client) (string, error) {
+		gotTimeout = client.Timeout
+		return "http://example.com/" + u.ID, nil
+	})
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	_, err := setAvatar(context.Background(), saver, token.User{ID: "user1"}, client)
+	require.NoError(t, err)
+	assert.Equal(t, 5*time.Second, gotTimeout, "no deadline, the client's own timeout")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	_, err = setAvatar(ctx, saver, token.User{ID: "user1"}, client)
+	require.NoError(t, err)
+	assert.Greater(t, gotTimeout, 500*time.Millisecond)
+	assert.LessOrEqual(t, gotTimeout, time.Second, "half of the time left")
+	assert.Equal(t, 5*time.Second, client.Timeout, "the caller's client is not changed")
+
+	ctx, cancel = context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	_, err = setAvatar(ctx, saver, token.User{ID: "user1"}, client)
+	require.NoError(t, err)
+	assert.Equal(t, 5*time.Second, gotTimeout, "never longer than the client allows")
+
+	_, err = setAvatar(ctx, saver, token.User{ID: "user1"}, nil)
+	require.NoError(t, err)
+	assert.Equal(t, 30*time.Minute, gotTimeout.Round(time.Minute), "a nil client gets the budget")
+}
+
+type avatarSaverFunc func(u token.User, client *http.Client) (string, error)
+
+func (f avatarSaverFunc) Put(u token.User, client *http.Client) (string, error) { return f(u, client) }
+
+func (f avatarSaverFunc) PutContent(string, io.Reader) (string, error) {
+	return "", errors.New("not supported")
+}
+
 func TestSetAvatar(t *testing.T) {
 	client := &http.Client{Timeout: time.Second}
-	u, err := setAvatar(nil, token.User{Picture: "http://example.com/pic1.png"}, client)
+	u, err := setAvatar(context.Background(), nil, token.User{Picture: "http://example.com/pic1.png"}, client)
 	assert.NoError(t, err, "nil ava allowed")
 	assert.Equal(t, token.User{Picture: "http://example.com/pic1.png"}, u)
 
 	var nilProxy *avatar.Proxy
 	var nilAva AvatarSaver = nilProxy
-	u, err = setAvatar(nilAva, token.User{Picture: "http://example.com/pic1.png"}, client)
+	u, err = setAvatar(context.Background(), nilAva, token.User{Picture: "http://example.com/pic1.png"}, client)
 	assert.NoError(t, err, "nil ava allowed")
 	assert.Equal(t, token.User{Picture: "http://example.com/pic1.png"}, u)
 
-	u, err = setAvatar(mockAva{true, "http://example.com/pic1px.png"}, token.User{Picture: "http://example.com/pic1.png"}, client)
+	u, err = setAvatar(context.Background(), mockAva{true, "http://example.com/pic1px.png"}, token.User{Picture: "http://example.com/pic1.png"}, client)
 	assert.NoError(t, err)
 	assert.Equal(t, token.User{Picture: "http://example.com/pic1px.png"}, u)
 
-	_, err = setAvatar(mockAva{false, ""}, token.User{Picture: "http://example.com/pic1.png"}, client)
+	_, err = setAvatar(context.Background(), mockAva{false, ""}, token.User{Picture: "http://example.com/pic1.png"}, client)
 	assert.Error(t, err, "some error")
 }
 
