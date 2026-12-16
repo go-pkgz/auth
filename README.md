@@ -555,6 +555,8 @@ service.AddCustomHandler(c)
 
 Only paths ending in `/login` or `/callback` reach the handler, and only with GET or POST: other paths get 404 and other methods 405. Paths ending in `/logout` reach it only when it is the provider added first, since that provider serves every logout path. Every response of an auth route carries `Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'`, which blocks a handler that renders an HTML page; such a handler sets its own `Content-Security-Policy` header with `w.Header().Set` before writing, relaxing only the directives it needs.
 
+Before a handler issues the user cookie with `service.TokenService().Set`, it sets `claims.ID` (`claims.Id` in v1) to a fresh random value, as the built-in providers do. `Set` writes that value into the XSRF cookie and does not fill an empty one, so with an empty ID a request without the XSRF header passes the XSRF check.
+
 ### Customization
 
 There are several ways to adjust functionality of the library:
