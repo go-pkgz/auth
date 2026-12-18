@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1" //nolint gosec
 	"encoding/hex"
+	"errors"
 	"fmt"
 	_ "image/gif"  // initializing packages for supporting GIF
 	_ "image/jpeg" // initializing packages for supporting JPEG.
@@ -49,7 +50,9 @@ func NewStore(uri string) (Store, error) {
 	case strings.HasPrefix(uri, "mongodb://"), strings.HasPrefix(uri, "mongodb+srv://"):
 		db, bucketName, u, err := parseExtMongoURI(uri)
 		if err != nil {
-			return nil, fmt.Errorf("can't parse mongo store uri %s: %w", uri, err)
+			// the parse error is dropped: *url.Error prints the uri, and its inner error can quote
+			// credentials too, e.g. invalid port ":secret" when the password holds a slash
+			return nil, errors.New("can't parse mongo store uri")
 		}
 
 		const timeout = time.Second * 30
@@ -68,7 +71,7 @@ func NewStore(uri string) (Store, error) {
 	case strings.HasPrefix(uri, "bolt://"):
 		return NewBoltDB(strings.TrimPrefix(uri, "bolt://"), bolt.Options{})
 	}
-	return nil, fmt.Errorf("can't parse store url %s", uri)
+	return nil, fmt.Errorf("can't parse store url, unsupported scheme %q", uri[:strings.Index(uri, "://")])
 }
 
 // Migrate copies avatars from src to dst, returning the number of ids enumerated
