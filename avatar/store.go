@@ -28,6 +28,8 @@ const imgSfx = ".image"
 
 var reValidAvatarID = regexp.MustCompile(`^[a-fA-F0-9]{40}\.image$`)
 
+var reURIScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*$`)
+
 // Store defines interface to store and load avatars
 type Store interface {
 	fmt.Stringer
@@ -71,7 +73,11 @@ func NewStore(uri string) (Store, error) {
 	case strings.HasPrefix(uri, "bolt://"):
 		return NewBoltDB(strings.TrimPrefix(uri, "bolt://"), bolt.Options{})
 	}
-	return nil, fmt.Errorf("can't parse store url, unsupported scheme %q", uri[:strings.Index(uri, "://")])
+	// the scheme is quoted only when it is one, as text before the first "://" can hold credentials
+	if scheme := uri[:strings.Index(uri, "://")]; reURIScheme.MatchString(scheme) {
+		return nil, fmt.Errorf("can't parse store url, unsupported scheme %q", scheme)
+	}
+	return nil, errors.New("can't parse store url, unsupported scheme")
 }
 
 // Migrate copies avatars from src to dst, returning the number of ids enumerated

@@ -100,6 +100,8 @@ func TestStore_NewStoreErrorsHideURI(t *testing.T) {
 		{"mongo, bad escape in password", "mongodb://user:se%zzcret@127.0.0.1:27017/test", "can't parse mongo store uri", "%zz"},
 		{"mongo, slash in password", "mongodb://user:longsecret/abc@127.0.0.1:27017/test", "can't parse mongo store uri", "longsecret"},
 		{"unknown scheme with credentials", "redis://user:secret@127.0.0.1:6379/0", `can't parse store url, unsupported scheme "redis"`, "secret"},
+		{"credentials before the scheme", "user:secret@mongodb://127.0.0.1:27017/test", "can't parse store url, unsupported scheme", "secret"},
+		{"no scheme separator, later ://", "mongodb:user:secret@host/db?x=http://y", "can't parse store url, unsupported scheme", "secret"},
 	}
 
 	for _, tt := range tbl {
