@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1" //nolint gosec
 	"encoding/hex"
+	"errors"
 	"fmt"
 	_ "image/gif"  // initializing packages for supporting GIF
 	_ "image/jpeg" // initializing packages for supporting JPEG.
@@ -27,6 +28,8 @@ const imgSfx = ".image"
 
 var reValidAvatarID = regexp.MustCompile(`^[a-fA-F0-9]{40}\.image$`)
 
+var reURIScheme = regexp.MustCompile(`^[a-zA-Z][a-zA-Z0-9+.-]*$`)
+
 // Store defines interface to store and load avatars
 type Store interface {
 	fmt.Stringer
@@ -49,7 +52,9 @@ func NewStore(uri string) (Store, error) {
 	case strings.HasPrefix(uri, "mongodb://"), strings.HasPrefix(uri, "mongodb+srv://"):
 		db, bucketName, u, err := parseExtMongoURI(uri)
 		if err != nil {
-			return nil, fmt.Errorf("can't parse mongo store uri %s: %w", uri, err)
+			// the parse error is dropped: *url.Error prints the uri, and its inner error can quote
+			// credentials too, e.g. invalid port ":secret" when the password holds a slash
+			return nil, errors.New("can't parse mongo store uri")
 		}
 
 		const timeout = time.Second * 30
@@ -68,7 +73,11 @@ func NewStore(uri string) (Store, error) {
 	case strings.HasPrefix(uri, "bolt://"):
 		return NewBoltDB(strings.TrimPrefix(uri, "bolt://"), bolt.Options{})
 	}
-	return nil, fmt.Errorf("can't parse store url %s", uri)
+	// the scheme is quoted only when it is one, as text before the first "://" can hold credentials
+	if scheme := uri[:strings.Index(uri, "://")]; reURIScheme.MatchString(scheme) {
+		return nil, fmt.Errorf("can't parse store url, unsupported scheme %q", scheme)
+	}
+	return nil, errors.New("can't parse store url, unsupported scheme")
 }
 
 // Migrate copies avatars from src to dst, returning the number of ids enumerated

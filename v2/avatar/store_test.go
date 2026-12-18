@@ -69,7 +69,7 @@ func TestStore_NewStore(t *testing.T) {
 		{"bolt", "bolt:///tmp/ava_tmp", "boltdb, path=/tmp/ava_tmp", nil},
 		{"valid mongo", "mongodb://127.0.0.1:27017/test?ava_db=db1&ava_coll=coll1", "mongo (grid fs), db=db1, bucket=coll1", nil},
 		{"invalid mongo", "mongodb://127.0.0.1:27018/test?ava_db=db1&ava_coll=coll1", "", fmt.Errorf("failed to connect to mongo server")},
-		{"unknown store", "blah:///tmp/ava_tmp", "", fmt.Errorf("can't parse store url blah:///tmp/ava_tmp")},
+		{"unknown store", "blah:///tmp/ava_tmp", "", fmt.Errorf(`can't parse store url, unsupported scheme "blah"`)},
 	}
 
 	for _, tt := range tbl {
@@ -88,6 +88,27 @@ func TestStore_NewStore(t *testing.T) {
 			require.NoError(t, err)
 			defer res.Close()
 			assert.Equal(t, tt.res, res.String())
+		})
+	}
+}
+
+func TestStore_NewStoreErrorsHideURI(t *testing.T) {
+	// regression: parse errors echoed the store uri, password included
+	tbl := []struct {
+		name, uri, err, secret string
+	}{
+		{"mongo, bad escape in password", "mongodb://user:se%zzcret@127.0.0.1:27017/test", "can't parse mongo store uri", "%zz"},
+		{"mongo, slash in password", "mongodb://user:longsecret/abc@127.0.0.1:27017/test", "can't parse mongo store uri", "longsecret"},
+		{"unknown scheme with credentials", "redis://user:secret@127.0.0.1:6379/0", `can't parse store url, unsupported scheme "redis"`, "secret"},
+		{"credentials before the scheme", "user:secret@mongodb://127.0.0.1:27017/test", "can't parse store url, unsupported scheme", "secret"},
+		{"no scheme separator, later ://", "mongodb:user:secret@host/db?x=http://y", "can't parse store url, unsupported scheme", "secret"},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewStore(tt.uri)
+			require.EqualError(t, err, tt.err)
+			assert.NotContains(t, err.Error(), tt.secret)
 		})
 	}
 }
