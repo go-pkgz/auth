@@ -306,6 +306,13 @@ func TestOauth2AuthHandlerReadsHandshakeFromCookieOnly(t *testing.T) {
 	}
 }
 
+func TestOauth2AuthHandlerRejectsForeignHandshake(t *testing.T) {
+	// regression: a login started at one provider could be finished on the callback of another
+	checkCallbackRejectsForeignHandshake(t, "code=unused-code&state=st", func(_ *testing.T, p Params, serverURL string) Provider {
+		return initOauth2Handler(p, Oauth2Handler{name: "mock", endpoint: oauth2.Endpoint{TokenURL: serverURL + "/token"}})
+	})
+}
+
 // TestOauth2LoginFromRejectsExternalHost reproduces the open-redirect attack
 // against the oauth2 login flow.
 //

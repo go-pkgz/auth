@@ -1218,3 +1218,14 @@ func TestAppleHandler_AuthHandlerReadsHandshakeFromCookieOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestAppleHandler_AuthHandlerRejectsForeignHandshake(t *testing.T) {
+	// regression: a login started at one provider could be finished on the callback of another
+	checkCallbackRejectsForeignHandshake(t, "code=unused-code&state=st", func(t *testing.T, p Params, serverURL string) Provider {
+		ah, err := prepareAppleHandlerTest("", []string{})
+		require.NoError(t, err)
+		ah.Params, ah.name = p, "mock"
+		ah.endpoint = oauth2.Endpoint{TokenURL: serverURL + "/token"}
+		return ah
+	})
+}

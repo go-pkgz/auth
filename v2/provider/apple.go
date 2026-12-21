@@ -325,8 +325,9 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if oauthClaims.Handshake == nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusForbidden, nil, "invalid handshake token")
+	if !isHandshakeFor(oauthClaims, ah.name) {
+		// the query may carry unused credentials, keep it out of the log
+		rest.SendErrorJSON(w, withoutQuery(r), ah.L, http.StatusForbidden, nil, "invalid handshake token")
 		return
 	}
 

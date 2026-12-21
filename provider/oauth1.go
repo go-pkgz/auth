@@ -96,8 +96,9 @@ func (h Oauth1Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if oauthClaims.Handshake == nil {
-		rest.SendErrorJSON(w, r, h.L, http.StatusForbidden, nil, "invalid handshake token")
+	if !isHandshakeFor(oauthClaims, h.name) {
+		// the query may carry unused credentials, keep it out of the log
+		rest.SendErrorJSON(w, withoutQuery(r), h.L, http.StatusForbidden, nil, "invalid handshake token")
 		return
 	}
 

@@ -277,6 +277,15 @@ func TestOauth1AuthHandlerRejectsClaimsWithoutHandshake(t *testing.T) {
 	}
 }
 
+func TestOauth1AuthHandlerRejectsForeignHandshake(t *testing.T) {
+	// regression: a login started at one provider could be finished on the callback of another
+	checkCallbackRejectsForeignHandshake(t, "oauth_token=unused-code&oauth_verifier=unused-code",
+		func(_ *testing.T, p Params, serverURL string) Provider {
+			return initOauth1Handler(p, Oauth1Handler{name: "mock",
+				conf: oauth1.Config{Endpoint: oauth1.Endpoint{AccessTokenURL: serverURL + "/access_token"}}})
+		})
+}
+
 func TestOauth1InitProvider(t *testing.T) {
 	params := Params{URL: "url", Cid: "cid", Csecret: "csecret", Issuer: "app-test"}
 	provider := Oauth1Handler{name: "test"}
