@@ -171,6 +171,12 @@ func handshakeFromCookie(svc TokenService, r *http.Request) (token.Claims, error
 	return claims, nil
 }
 
+// isHandshakeFor reports whether claims carry a handshake started by the named provider. The state does not prove
+// it: the provider that got the state can send the browser to the callback of another one.
+func isHandshakeFor(claims token.Claims, name string) bool {
+	return name != "" && claims.Handshake != nil && claims.AuthProvider != nil && claims.AuthProvider.Name == name
+}
+
 func randToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {

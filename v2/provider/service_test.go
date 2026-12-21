@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -115,6 +116,78 @@ func TestHandshakeFromCookie(t *testing.T) {
 			require.NotNil(t, claims.Handshake)
 			assert.Equal(t, "st", claims.Handshake.State)
 			assert.Equal(t, "state=st&token="+tkn, r.URL.RawQuery, "original request must stay untouched")
+		})
+	}
+}
+
+func TestIsHandshakeFor(t *testing.T) {
+	hs := &token.Handshake{State: "st"}
+	tbl := []struct {
+		name     string
+		claims   token.Claims
+		provider string
+		want     bool
+	}{
+		{"own handshake", token.Claims{Handshake: hs, AuthProvider: &token.AuthProvider{Name: "github"}}, "github", true},
+		{"other provider", token.Claims{Handshake: hs, AuthProvider: &token.AuthProvider{Name: "google"}}, "github", false},
+		{"no provider", token.Claims{Handshake: hs}, "github", false},
+		{"empty provider name", token.Claims{Handshake: hs, AuthProvider: &token.AuthProvider{}}, "github", false},
+		{"both names empty", token.Claims{Handshake: hs, AuthProvider: &token.AuthProvider{}}, "", false},
+		{"no handshake", token.Claims{AuthProvider: &token.AuthProvider{Name: "github"}}, "github", false},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isHandshakeFor(tt.claims, tt.provider))
+		})
+	}
+}
+
+func checkCallbackRejectsForeignHandshake(t *testing.T, query string,
+	newProvider func(t *testing.T, p Params, serverURL string) Provider) {
+	t.Helper()
+	svc := token.NewService(token.Opts{SecretReader: token.SecretFunc(mockKeyStore), TokenDuration: time.Hour})
+	tbl := []struct {
+		name     string
+		provider *token.AuthProvider
+		accepted bool
+	}{
+		{name: "own handshake", provider: &token.AuthProvider{Name: "mock"}, accepted: true},
+		{name: "other provider", provider: &token.AuthProvider{Name: "other"}},
+		{name: "no provider", provider: nil},
+		{name: "empty provider name", provider: &token.AuthProvider{}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(http.StatusBadRequest)
+			}))
+			defer ts.Close()
+
+			var logged strings.Builder
+			l := logger.Func(func(format string, args ...any) { fmt.Fprintf(&logged, format+"\n", args...) })
+			p := newProvider(t, Params{URL: "http://example.com", Cid: "cid", Csecret: "csecret", JwtService: svc, L: l}, ts.URL)
+			require.Equal(t, "mock", p.Name())
+
+			handshake, err := svc.Token(token.Claims{Handshake: &token.Handshake{State: "st"}, AuthProvider: tt.provider,
+				RegisteredClaims: jwt.RegisteredClaims{ID: "cid", Audience: []string{"remark42"}}})
+			require.NoError(t, err)
+			r := httptest.NewRequest(http.MethodGet, "/auth/mock/callback?"+query, http.NoBody)
+			r.AddCookie(&http.Cookie{Name: "JWT", Value: handshake})
+			rr := httptest.NewRecorder()
+			p.AuthHandler(rr, r)
+
+			assert.Empty(t, rr.Result().Cookies())
+			if tt.accepted {
+				assert.NotZero(t, calls.Load(), "own handshake must get to the code exchange")
+				return
+			}
+			assert.Equal(t, http.StatusForbidden, rr.Code)
+			assert.Contains(t, rr.Body.String(), "invalid handshake token")
+			assert.Zero(t, calls.Load(), "no code exchange for a foreign handshake")
+			assert.Contains(t, logged.String(), "invalid handshake token")
+			assert.NotContains(t, logged.String(), "unused-code")
 		})
 	}
 }

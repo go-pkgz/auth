@@ -796,6 +796,8 @@ Every oauth2 login through the shared oauth2 handler, which serves the built-in 
 
 The oauth2, oauth1 and Apple callbacks read the handshake token only from the JWT cookie set by the login step. A handshake token passed in the JWT query parameter or header (`token` and `X-JWT` by default) is ignored on the callback, so the callback requires the handshake cookie from the login step. Login handlers give the handshake a 30-minute expiry, and the callback rejects a handshake whose expiry has passed, so a user who leaves the provider's consent page open longer has to start the login again. A handshake without an expiry is still accepted.
 
+The callback also rejects with 403 a handshake that was started by another provider or carries no provider name. The login handlers put the name in `Claims.AuthProvider`, so a `ClaimsUpdater` has to keep it there, and an application that makes its own handshake cookie for these callbacks has to set it to the name of the provider.
+
 The callback from a provider on another site is a cross-site navigation, so `Opts.SameSiteCookie` decides whether the browser sends the handshake cookie with it. `http.SameSiteStrictMode` breaks every provider on another site, because the browser drops the handshake cookie on a cross-site callback; a provider on the same site, such as the dev server on the application's host, still works. Apple's `form_post` callback is a cross-site POST and needs `http.SameSiteNoneMode` with `SecureCookies`; `Lax` or the browser default can drop the cookie there, and the callback then fails with 500 `failed to get token`.
 
 #### Google Auth Provider
