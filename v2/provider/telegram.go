@@ -427,7 +427,7 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 	if u.Picture == "" {
 		u, err = setAvatar(r.Context(), th.AvatarSaver, *authUser, &http.Client{Timeout: 5 * time.Second})
 		if err != nil {
-			rest.SendErrorJSON(w, r, th.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
+			rest.SendErrorJSON(w, scrubTokenFromRequest(r), th.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 			return
 		}
 	}
@@ -463,7 +463,7 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 		th.requests.Lock()
 		th.requests.data[queryToken] = authRequest
 		th.requests.Unlock()
-		rest.SendErrorJSON(w, r, th.L, http.StatusInternalServerError, err, "failed to set token")
+		rest.SendErrorJSON(w, scrubTokenFromRequest(r), th.L, http.StatusInternalServerError, err, "failed to set token")
 		return
 	}
 
@@ -507,7 +507,8 @@ func NewTelegramAPI(token string, client *http.Client) TelegramAPI {
 // API. Intended for a proxy in front of Telegram and for tests that need to answer as Telegram;
 // every request the client makes goes through it, avatar downloads included, so the production
 // path stays the code under test. Both forms are derived from it, as baseURL/bot<token>/<method>
-// and baseURL/file/bot<token>/<path>.
+// and baseURL/file/bot<token>/<path>. A message is sent with POST, its parameters in the query, and
+// every other request is a GET, so a proxy has to accept both.
 //
 // An empty baseURL falls back to the public API. Anything else has to be an absolute http or
 // https URL with a host and no userinfo, query, fragment or opaque part, since every request
@@ -726,7 +727,8 @@ func (tg *tgAPI) request(ctx context.Context, method string, data any) error {
 
 	retry := false // set by every attempt, read by the classifier right after it
 	rpt := repeater.NewFixed(3, time.Millisecond*50)
-	rpt.SetErrorClassifier(func(error) bool { return retry })
+	// with ctx finished the repeater makes no other attempt and returns the error of ctx, which errors.Is matches
+	rpt.SetErrorClassifier(func(error) bool { return retry || ctx.Err() != nil })
 	return rpt.Do(ctx, func() error {
 		retry = readOnly
 		url := fmt.Sprintf("%s/bot%s/%s", tg.baseURL, tg.token, method)
@@ -739,7 +741,8 @@ func (tg *tgAPI) request(ctx context.Context, method string, data any) error {
 		resp, err := noRedirect(tg.client).Do(req)
 		if err != nil {
 			var opErr *net.OpError
-			retry = readOnly || (errors.As(err, &opErr) && opErr.Op == "dial") // not connected, so nothing was sent
+			// not connected to Telegram or to the proxy, so nothing was sent
+			retry = readOnly || (errors.As(err, &opErr) && (opErr.Op == "dial" || opErr.Op == "proxyconnect"))
 			return fmt.Errorf("failed to send request: %w", tg.redactToken(redactBotURLInErr(err)))
 		}
 		defer resp.Body.Close() //nolint gosec // we don't care about response body
