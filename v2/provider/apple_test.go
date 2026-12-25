@@ -603,35 +603,6 @@ Ivx5tHkv
 	return testValidKey, nil
 }
 
-func prepareTestPrivateKey(t *testing.T) (filePath string, cancelFunc context.CancelFunc) {
-	testValidKey := `-----BEGIN PRIVATE KEY-----
-MIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgTxaHXzyuM85Znw7y
-SJ9XeeC8gqcpE/VLhZHGsnPPiPagCgYIKoZIzj0DAQehRANCAATnwlOv7I6eC3Ec
-/+GeYXT+hbcmhEVveDqLmNcHiXCR9XxJZXtpMRlcRfY8eaJpUdig27dfsbvpnfX5
-Ivx5tHkv
------END PRIVATE KEY-----`
-	testPrivKeyFileName := "privKeyTest.tmp"
-
-	dir, err := os.MkdirTemp(os.TempDir(), testPrivKeyFileName)
-	assert.NoError(t, err)
-	assert.NotNil(t, dir)
-	if err != nil {
-		log.Fatal(err)
-		return "", nil
-	}
-
-	filePath = filepath.Join(dir, testPrivKeyFileName)
-	err = os.WriteFile(filePath, []byte(testValidKey), 0o600)
-	require.NoError(t, err)
-	ctx, cancelCtx := context.WithTimeout(context.Background(), time.Second*60)
-
-	go func() {
-		<-ctx.Done()
-		require.NoError(t, os.RemoveAll(dir))
-	}()
-	return filePath, cancelCtx
-}
-
 // TestAppleHandler_JWKCache proves Apple public keys are fetched once and then reused,
 // refreshed when the id_token names a kid the cached set doesn't hold, and kept in use
 // while Apple's key service is unavailable.
@@ -811,14 +782,8 @@ func prepareAppleOauthTest(t *testing.T, testToken *string, override testIDToken
 	authLn, authURL := listenLocal(t)
 	signKey, testJWK := createTestSignKeyPairs(t)
 	provider, err := prepareAppleHandlerTest("", []string{})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	assert.IsType(t, &AppleHandler{}, provider)
-
-	filePath, cancelCtx := prepareTestPrivateKey(t)
-	if cancelCtx == nil {
-		t.Fatal(fmt.Errorf("failed to create test private key file"))
-	}
-	t.Cleanup(cancelCtx) // delete test private key file
 
 	provider.name = "mock"
 	provider.endpoint = oauth2.Endpoint{
@@ -826,9 +791,6 @@ func prepareAppleOauthTest(t *testing.T, testToken *string, override testIDToken
 		TokenURL: authURL + "/login/oauth/access_token",
 	}
 	provider.conf.jwkURL = authURL + "/keys"
-
-	provider.PrivateKeyLoader = LoadApplePrivateKeyFromFile(filePath)
-	require.NoError(t, err)
 
 	// create self-signed JWT
 	testResponseToken, err := createTestResponseTokenWith(signKey, override.issOrDefault(), override.audOrDefault(), override.mutate)
