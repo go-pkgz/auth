@@ -125,11 +125,7 @@ func NewTelegramAPIWithBaseURL(token string, client *http.Client, baseURL string
 		return nil, err
 	}
 
-	// rebuild from what was validated, so the string checked is the string used. A trailing
-	// "?" or "#" is refused by the checks: it would move the whole "/bot<token>/method" into the query
-	// string, which is the part logs and referrers capture most eagerly, or into a fragment that is
-	// never sent
-	u.ForceQuery = false
+	// rebuild from what was validated, so the string checked is the string used
 	u.Path = strings.TrimRight(u.Path, "/")
 
 	return &tgAPI{client: client, token: token, baseURL: u.String(), avatarClient: client}, nil
@@ -151,7 +147,9 @@ func validateTelegramBaseURL(baseURL string) (*neturl.URL, error) {
 	// no rejection echoes the value, here or in the parse branch above: it is configuration that
 	// can carry credentials in its userinfo or a secret in its query or its port, and the error
 	// travels to whatever logs the constructor failure. Naming the property that was wrong tells
-	// the operator what to fix without that
+	// the operator what to fix without that. A trailing "?" or "#" is refused as well: it would move
+	// the whole "/bot<token>/method" into the query string, which is the part logs and referrers
+	// capture most eagerly, or into a fragment that is never sent
 	switch {
 	case u.Opaque != "":
 		return nil, errors.New("telegram api base url must not be opaque")
