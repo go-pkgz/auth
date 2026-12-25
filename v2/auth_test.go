@@ -194,6 +194,48 @@ func TestService_AddGithubProviderWithNumericID(t *testing.T) {
 	})
 }
 
+func TestService_ProviderParams(t *testing.T) {
+	lg, hosts := &testLogger{}, &testHosts{}
+	svc := NewService(Opts{URL: "http://127.0.0.1:8089", Issuer: "app", AvatarStore: avatar.NewNoOp(), Logger: lg, AllowedRedirectHosts: hosts})
+	want := provider.Params{L: lg, URL: "http://127.0.0.1:8089", JwtService: svc.TokenService(), Cid: "cid", Csecret: "csecret",
+		Issuer: "app", AvatarSaver: svc.AvatarProxy(), AllowedRedirectHosts: hosts}
+	assert.Equal(t, want, svc.ProviderParams("cid", "csecret"))
+
+	registered := func(name string) provider.Params {
+		p, err := svc.Provider(name)
+		require.NoError(t, err)
+		return p.Provider.(provider.Oauth2Handler).Params
+	}
+	svc.AddCustomProvider("custom", Client{"cid", "csecret"}, provider.CustomHandlerOpt{})
+	assert.Equal(t, want, registered("custom"))
+	want.UserAttributes = provider.UserAttributes{} // empty and not nil in a provider added by name
+	svc.AddProvider("google", "cid", "csecret")
+	assert.Equal(t, want, registered("google"))
+
+	withAttrs := want
+	withAttrs.UserAttributes = provider.UserAttributes{"login": "github_login"}
+	svc.AddProviderWithUserAttributes("yandex", "cid", "csecret", withAttrs.UserAttributes)
+	assert.Equal(t, withAttrs, registered("yandex"))
+
+	withTenant := want
+	withTenant.MicrosoftTenant = "tenant"
+	svc.AddMicrosoftProvider("cid", "csecret", "tenant")
+	assert.Equal(t, withTenant, registered("microsoft"))
+
+	withID := want
+	withID.GithubNumericID = true
+	svc.AddGithubProviderWithNumericID("cid", "csecret")
+	assert.Equal(t, withID, registered("github"))
+}
+
+type testLogger struct{}
+
+func (*testLogger) Logf(string, ...any) {}
+
+type testHosts struct{}
+
+func (*testHosts) Get() ([]string, error) { return []string{"example.com"}, nil }
+
 func TestService_AddVerifProvider_UsesCustomConfirmationStore(t *testing.T) {
 	custom := &countingVerifStore{}
 	svc := NewService(Opts{
@@ -454,6 +496,8 @@ func TestIntegrationInvalidProviderNames(t *testing.T) {
 		"providerWithReserved-?-Char",
 		"providerWithReserved-@-Char",
 		"providerWith%2F-EscapedSequence",
+		"providerWithTrailingNewline\n",
+		"providér",
 		"",
 	}
 	svc, teardown := prepService(t, func(svc *Service) {

@@ -906,7 +906,14 @@ To do so, register the provider with `AddGithubProviderWithNumericID`:
 service.AddGithubProviderWithNumericID("<Client ID>", "<Client Secret>")
 ```
 
-To combine it with `UserAttributes`, set `GithubNumericID` when building `provider.Params` directly and register the result with `service.AddCustomHandler(provider.NewGithub(p))`. That handler is registered as-is, so every field the service would normally supply has to be filled in by hand: `URL`, `JwtService: service.TokenService()`, `AvatarSaver: service.AvatarProxy()`, `L`, and `AllowedRedirectHosts` set to the same value passed in `Opts`. Leaving `AllowedRedirectHosts` nil turns off redirect host validation for that provider, so a service that sets it in `Opts` must repeat it here.
+To combine it with `UserAttributes`, start from `service.ProviderParams`, which returns what the service gives the providers it registers itself (URL, token service, avatar proxy, logger, allowed redirect hosts), and register the result as a custom handler:
+
+```go
+p := service.ProviderParams("<Client ID>", "<Client Secret>")
+p.GithubNumericID = true
+p.UserAttributes = provider.UserAttributes{"login": "github_login"}
+service.AddCustomHandler(provider.NewGithub(p))
+```
 
 The numeric derivation is best-effort: if the `/user` response carries no usable numeric id, the provider keeps the login-derived id and logs a warning rather than failing the login.
 
