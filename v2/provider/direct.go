@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/go-pkgz/rest"
-	"github.com/golang-jwt/jwt/v5"
 
 	"github.com/go-pkgz/auth/v2/logger"
 	"github.com/go-pkgz/auth/v2/token"
@@ -117,24 +116,12 @@ func (p DirectHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cid, err := randToken()
+	claims, err := sessionClaims(&u, p.ProviderName, p.Issuer, []string{creds.Audience})
 	if err != nil {
 		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "can't make token id")
 		return
 	}
-
-	claims := token.Claims{
-		User: &u,
-		RegisteredClaims: jwt.RegisteredClaims{
-			ID:       cid,
-			Issuer:   p.Issuer,
-			Audience: []string{creds.Audience},
-		},
-		SessionOnly: sessOnly,
-		AuthProvider: &token.AuthProvider{
-			Name: p.ProviderName,
-		},
-	}
+	claims.SessionOnly = sessOnly
 
 	if _, err = p.TokenService.Set(w, claims); err != nil {
 		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "failed to set token")

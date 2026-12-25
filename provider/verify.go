@@ -313,50 +313,25 @@ func (e VerifyHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cid, err := randToken()
+	claims, err := sessionClaims(&u, e.ProviderName, e.Issuer, confClaims.Audience)
 	if err != nil {
 		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusInternalServerError, err, "can't make token id")
 		return
 	}
-
-	claims := token.Claims{
-		User: &u,
-		StandardClaims: jwt.StandardClaims{
-			Id:       cid,
-			Issuer:   e.Issuer,
-			Audience: confClaims.Audience,
-		},
-		SessionOnly: sessOnly,
-		AuthProvider: &token.AuthProvider{
-			Name: e.ProviderName,
-		},
-	}
+	claims.SessionOnly = sessOnly
 
 	if _, err = e.TokenService.Set(w, claims); err != nil {
 		rest.SendErrorJSON(w, scrubTokenFromRequest(r), e.L, http.StatusInternalServerError, err, "failed to set token")
 		return
 	}
-	if confClaims.Handshake != nil && confClaims.Handshake.From != "" {
-		if !isAllowedRedirect(confClaims.Handshake.From, e.URL, e.AllowedRedirectHosts) {
-			e.Logf("[WARN] rejected redirect to disallowed host: %s", redirectHostForLog(confClaims.Handshake.From))
-			rest.RenderJSON(w, claims.User)
-			return
-		}
-		// see-other keeps the redirect a GET whatever method the callback arrived with
-		http.Redirect(w, r, confClaims.Handshake.From, http.StatusSeeOther)
-		return
-	}
-	rest.RenderJSON(w, claims.User)
+	Params{L: e.L, URL: e.URL, AllowedRedirectHosts: e.AllowedRedirectHosts}.redirectBack(w, r, claims.User, confClaims.Handshake.From)
 }
 
 // GET /login?site=site&user=name&address=someone@example.com
 func (e VerifyHandler) sendConfirmation(w http.ResponseWriter, r *http.Request) {
 
 	user, address := r.URL.Query().Get("user"), r.URL.Query().Get("address")
-	site := r.URL.Query().Get("site")
-	if site == "" { // documented as aud, kept reading site for backward compatibility
-		site = r.URL.Query().Get("aud")
-	}
+	site := audienceFromRequest(r)
 
 	if user == "" || address == "" {
 		rest.SendErrorJSON(w, r, e.L, http.StatusBadRequest, fmt.Errorf("wrong request"), "can't get user and address")

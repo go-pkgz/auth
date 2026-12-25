@@ -254,37 +254,8 @@ func (ah *AppleHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cid, err := randToken()
-	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to make claim's id")
-		return
-	}
-
-	aud := r.URL.Query().Get("site") // legacy, for back compat
-	if aud == "" {
-		aud = r.URL.Query().Get("aud")
-	}
-
-	claims := token.Claims{
-		Handshake: &token.Handshake{
-			State: state,
-			From:  r.URL.Query().Get("from"),
-		},
-		SessionOnly: sessionOnlyFromRequest(r),
-		StandardClaims: jwt.StandardClaims{
-			Id:        cid,
-			Audience:  aud,
-			ExpiresAt: time.Now().Add(30 * time.Minute).Unix(),
-			NotBefore: time.Now().Add(-1 * time.Minute).Unix(),
-		},
-		NoAva: r.URL.Query().Get("noava") == "1",
-		AuthProvider: &token.AuthProvider{
-			Name: ah.name,
-		},
-	}
-
-	if _, err = ah.JwtService.Set(w, claims); err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to set token")
+	claims, ok := ah.saveHandshake(w, r, ah.name, token.Handshake{State: state})
+	if !ok {
 		return
 	}
 
@@ -319,15 +290,8 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	// example response: {"name":{"firstName":"Chan","lastName":"Lu"},"email":"user@email.com"}
 	jUser := r.FormValue("user") // json string with user name
 
-	oauthClaims, err := handshakeFromCookie(ah.JwtService, r)
-	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to get token")
-		return
-	}
-
-	if !isHandshakeFor(oauthClaims, ah.name) {
-		// the query may carry unused credentials, keep it out of the log
-		rest.SendErrorJSON(w, withoutQuery(r), ah.L, http.StatusForbidden, nil, "invalid handshake token")
+	oauthClaims, ok := ah.loadHandshake(w, r, ah.name)
+	if !ok {
 		return
 	}
 
@@ -338,7 +302,7 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var resp appleVerificationResponse
-	err = ah.exchange(r.Context(), code, ah.makeRedirURL(r.URL.Path), &resp)
+	err := ah.exchange(r.Context(), code, ah.makeRedirURL(r.URL.Path), &resp)
 	if err != nil {
 		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "exchange failed")
 		return
@@ -366,71 +330,24 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	u := ah.mapUser(tokenClaims)
-	if oauthClaims.NoAva {
-		u.Picture = "" // reset picture on no avatar request
-	}
-
-	u, err = setAvatar(r.Context(), ah.AvatarSaver, u, &http.Client{Timeout: 5 * time.Second})
-	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
+	if !ah.saveAvatar(w, r, &u, oauthClaims.NoAva, &http.Client{Timeout: 5 * time.Second}) {
 		return
 	}
 
 	// try parse username if one exist at response or noname assign
 	ah.parseUserData(&u, jUser)
 
-	cid, err := randToken()
-	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to make claim's id")
-		return
-	}
-
-	claims := token.Claims{
-		User: &u,
-		StandardClaims: jwt.StandardClaims{
-			Issuer:   ah.Issuer,
-			Id:       cid,
-			Audience: oauthClaims.Audience,
-		},
-		SessionOnly: oauthClaims.SessionOnly,
-		NoAva:       oauthClaims.NoAva,
-		AuthProvider: &token.AuthProvider{
-			Name: ah.name,
-		},
-	}
-
-	if _, err = ah.JwtService.Set(w, claims); err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "failed to set token")
+	if !ah.startSession(w, r, ah.name, &u, oauthClaims) {
 		return
 	}
 
 	ah.Logf("[DEBUG] user info %s", userLogSummary(u))
 
-	// redirect to back url if presented in login query params
-	if oauthClaims.Handshake != nil && oauthClaims.Handshake.From != "" {
-		if !isAllowedRedirect(oauthClaims.Handshake.From, ah.URL, ah.AllowedRedirectHosts) {
-			ah.Logf("[WARN] rejected redirect to disallowed host: %s", redirectHostForLog(oauthClaims.Handshake.From))
-			rest.RenderJSON(w, &u)
-			return
-		}
-		// see-other makes the browser retrieve the target with GET, so apple's form_post
-		// callback is not replayed as a POST onto the "from" page
-		http.Redirect(w, r, oauthClaims.Handshake.From, http.StatusSeeOther)
-		return
-	}
-	rest.RenderJSON(w, &u)
-
+	ah.redirectBack(w, r, &u, oauthClaims.Handshake.From)
 }
 
 // LogoutHandler - GET /logout
-func (ah AppleHandler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
-	if _, _, err := ah.JwtService.Get(r); err != nil {
-		// the query can carry a token, which Get leaves unread with DisableJWTQuery
-		rest.SendErrorJSON(w, withoutQuery(r), ah.L, http.StatusForbidden, err, "logout not allowed")
-		return
-	}
-	ah.JwtService.Reset(w)
-}
+func (ah AppleHandler) LogoutHandler(w http.ResponseWriter, r *http.Request) { ah.logout(w, r) }
 
 // exchange sends the validation token request and gets access token and user claims
 // (e.g. https://developer.apple.com/documentation/sign_in_with_apple/generate_and_validate_tokens)
@@ -560,6 +477,7 @@ func (ah *AppleHandler) prepareLoginURL(state, path string) (string, error) {
 
 }
 
+// makeRedirURL is used in place of the one of Params, as it drops every slash at the end of URL and not the last one only
 func (ah AppleHandler) makeRedirURL(path string) string {
 	elems := strings.Split(path, "/")
 	newPath := strings.Join(elems[:len(elems)-1], "/")
