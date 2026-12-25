@@ -100,10 +100,10 @@ func NewTelegramAPI(token string, client *http.Client) TelegramAPI {
 // and baseURL/file/bot<token>/<path>. A message is sent with POST, its parameters in the query, and
 // every other request is a GET, so a proxy has to accept both.
 //
-// An empty baseURL falls back to the public API. Anything else has to be an absolute http or
-// https URL with a host and no userinfo, query, fragment or opaque part, since every request
-// carries the bot token in its path and a malformed base sends it somewhere else. A path prefix
-// is allowed, for a proxy mounted under one.
+// An empty baseURL, or one made only of slashes, falls back to the public API. Anything else has to
+// be an absolute http or https URL with a host and no userinfo, query, fragment or opaque part,
+// since every request carries the bot token in its path and a malformed base sends it somewhere
+// else. A path prefix is allowed, for a proxy mounted under one.
 //
 // Redirects are refused by default, because Go copies the previous URL into Referer on any hop
 // that is not https-to-http and every URL here carries the token. A client arriving with its own

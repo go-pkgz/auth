@@ -72,10 +72,10 @@ type tgAuthRequest struct {
 	wrong     int    // number of wrong codes received
 }
 
-// tgAuthRequests keeps the login requests by token. It takes none until something reads the bot's updates
+// tgAuthRequests keeps the login requests by token. It takes none until Run or ProcessUpdate has made the map
 type tgAuthRequests struct {
 	sync.RWMutex
-	data map[string]tgAuthRequest // nil until Run or ProcessUpdate was called
+	data map[string]tgAuthRequest
 }
 
 func (r *tgAuthRequests) get(token string) (req tgAuthRequest, ok bool) {
@@ -85,7 +85,7 @@ func (r *tgAuthRequests) get(token string) (req tgAuthRequest, ok bool) {
 	return req, ok
 }
 
-// set stores the request and reports false when nothing reads the bot's updates to confirm it
+// set stores the request and reports false if the map is still nil
 func (r *tgAuthRequests) set(token string, req tgAuthRequest) bool {
 	r.Lock()
 	defer r.Unlock()
