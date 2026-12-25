@@ -621,13 +621,11 @@ func TestTelegramLoginHandler_SimultaneousCalls(t *testing.T) {
 
 	codes := make([]int, 2)
 	for i := range codes {
-		finished.Add(1)
-		go func() {
-			defer finished.Done()
+		finished.Go(func() {
 			w := httptest.NewRecorder()
 			th.LoginHandler(w, httptest.NewRequest("GET", "/?token="+tok, http.NoBody))
 			codes[i] = w.Code
-		}()
+		})
 	}
 	finished.Wait()
 	assert.ElementsMatch(t, []int{http.StatusOK, http.StatusNotFound}, codes, "one of the calls signs in")
