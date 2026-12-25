@@ -5,11 +5,14 @@ package provider
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha1"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	neturl "net/url"
@@ -43,6 +46,11 @@ type TelegramHandler struct {
 	// attribute under this key, so the app can message the user through the bot. Empty leaves it out.
 	ChatIDAttribute string
 
+	// RequireCode makes the bot add a one-time code to SuccessMsg, and the site has to send it as the "code" parameter
+	// of the check. Without it, anyone with the token can sign in as the user who presses START, also when that user
+	// got the link from somebody else.
+	RequireCode bool
+
 	TokenService TokenService
 	AvatarSaver  AvatarSaver
 	Telegram     TelegramAPI
@@ -62,6 +70,8 @@ type tgAuthRequest struct {
 	confirmed bool // whether login request has been confirmed and user info set
 	expires   time.Time
 	user      *authtoken.User
+	code      string // sent to the user by the bot, empty without RequireCode
+	wrong     int    // number of wrong codes received
 }
 
 // TelegramAPI is used for interacting with telegram API
@@ -253,20 +263,43 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *wideUpda
 			user.SetStrAttr(th.ChatIDAttribute, strconv.FormatInt(update.Message.Chat.ID, 10))
 		}
 
-		authRequest.confirmed = true
-		authRequest.user = user
+		msg, code := th.SuccessMsg, ""
+		if th.RequireCode {
+			if code, err = randCode(); err != nil {
+				th.Logf("[WARN] failed to make a login code: %v", err)
+				continue
+			}
+		}
 
 		// a user who sent the message twice may have logged in while the picture was fetched for the second one,
 		// and a request put back then would let the same token log in again
 		th.requests.Lock()
-		if _, ok := th.requests.data[token]; ok {
+		authRequest, ok = th.requests.data[token]
+		if th.RequireCode && time.Now().After(authRequest.expires) {
+			ok = false
+		}
+		if ok {
+			if authRequest.code != "" && authRequest.user.ID == user.ID {
+				code = authRequest.code // the second message must not make the code from the first one invalid
+			}
+			authRequest.confirmed, authRequest.user, authRequest.code = true, user, code
 			th.requests.data[token] = authRequest
 		}
 		th.requests.Unlock()
 
-		err = th.send(ctx, update.Message.Chat.ID, th.SuccessMsg)
-		if err != nil {
-			th.Logf("failed to notify telegram peer: %v", err)
+		if th.RequireCode {
+			msg = strings.TrimSpace(msg + "\n" + code)
+			if !ok { // the request ended meanwhile, a code for it is of no use
+				msg = th.ErrorMsg
+			}
+		}
+
+		if err = th.send(ctx, update.Message.Chat.ID, msg); err != nil {
+			reason := err.Error() // of a failed request, it has the address with the text of the message
+			if code != "" {
+				reason = strings.ReplaceAll(reason, code, "<redacted>")
+			}
+			th.Logf("failed to notify telegram peer: %s", reason)
 		}
 	}
 }
@@ -341,6 +374,45 @@ func (th *TelegramHandler) addToken(token string, expires time.Time) error {
 	}
 	th.requests.Unlock()
 	return nil
+}
+
+// maxWrongCodes is the number of wrong codes that ends a login request
+const maxWrongCodes = 5
+
+// checkCode compares the code from the site with the one the bot sent. A missing code doesn't count as a wrong one,
+// as the site checks the token without it until the user confirms the login.
+func (th *TelegramHandler) checkCode(token, code string) (status int, err error) {
+	if !th.RequireCode {
+		return http.StatusOK, nil
+	}
+	if code == "" {
+		return http.StatusForbidden, errors.New("code is required")
+	}
+
+	th.requests.Lock()
+	defer th.requests.Unlock()
+	authRequest, ok := th.requests.data[token]
+	if !ok {
+		return http.StatusNotFound, errors.New("request is not found")
+	}
+	if authRequest.code != "" && subtle.ConstantTimeCompare([]byte(code), []byte(authRequest.code)) == 1 {
+		return http.StatusOK, nil
+	}
+	authRequest.wrong++
+	th.requests.data[token] = authRequest
+	if authRequest.wrong >= maxWrongCodes {
+		delete(th.requests.data, token)
+	}
+	return http.StatusForbidden, errors.New("wrong code")
+}
+
+// randCode makes a code of six digits
+func randCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", fmt.Errorf("can't get random: %w", err)
+	}
+	return fmt.Sprintf("%06d", n), nil
 }
 
 // checkToken returns the confirmed user for a known token, or an error if the
@@ -423,6 +495,11 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 		rest.SendErrorJSON(w, r, nil, http.StatusNotFound, err, err.Error())
 		return
 	}
+	status, err := th.checkCode(queryToken, r.URL.Query().Get("code"))
+	if err != nil {
+		rest.SendErrorJSON(w, r, nil, status, err, err.Error())
+		return
+	}
 
 	// when saveTelegramAvatar already populated Picture with a local proxy
 	// URL, skip the URL-fetching avatar pipeline. Letting setAvatar run
@@ -434,7 +511,7 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 	if u.Picture == "" {
 		u, err = setAvatar(r.Context(), th.AvatarSaver, *authUser, &http.Client{Timeout: 5 * time.Second})
 		if err != nil {
-			rest.SendErrorJSON(w, scrubTokenFromRequest(r), th.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
+			rest.SendErrorJSON(w, withoutQuery(r), th.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 			return
 		}
 	}
@@ -470,7 +547,7 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 		th.requests.Lock()
 		th.requests.data[queryToken] = authRequest
 		th.requests.Unlock()
-		rest.SendErrorJSON(w, scrubTokenFromRequest(r), th.L, http.StatusInternalServerError, err, "failed to set token")
+		rest.SendErrorJSON(w, withoutQuery(r), th.L, http.StatusInternalServerError, err, "failed to set token")
 		return
 	}
 

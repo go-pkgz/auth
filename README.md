@@ -390,12 +390,13 @@ Contact [@BotFather](https://t.me/botfather) and follow his instructions to crea
 
 Next initialize TelegramHandler with following parameters:
 * `ProviderName` - Any unique name to distinguish between providers
-* `SuccessMsg` - Message sent to user on successful authentication
+* `SuccessMsg` - Message the bot sends when the user confirms the login in Telegram. With `RequireCode`, the code follows it, so use a text like `Enter this code on the site:`
 * `ErrorMsg` - Message sent on errors (e.g. login request expired)
 * `Telegram` - Telegram API implementation. Use provider.NewTelegramAPI with following arguments
 	1. The secret token bot father gave you
 	2. An http.Client for accessing Telegram API's
 * `ChatIDAttribute` - optional. The user ID stays the hashed `telegram_...` value; when this key is set, a fresh login also stores the user's raw Telegram chat ID as a string attribute under it (read with `user.StrAttr(key)`), so the app can message the user through the bot. Leave it empty unless the app needs the raw ID: the attribute goes into the JWT and the `/auth/user` and login responses. Users with tokens issued before the key was set get the attribute on their next login.
+* `RequireCode` - optional, off by default. The bot adds a six-digit code to `SuccessMsg`, the user types it into your site, and the site sends it with the check below. Without this option, anyone with the token can sign in as the Telegram user who presses **start**, so somebody who sends their own login link to another user can sign in as that user. Set it if your site can ask for the code.
 
 For a proxy in front of the Telegram API, use `provider.NewTelegramAPIWithBaseURL(token, client, baseURL)` in place of `provider.NewTelegramAPI`; it returns an error for a base URL that is not an absolute http or https URL. An empty base URL, or one made only of slashes, selects the public Telegram API. The proxy has to accept both GET and POST: the client sends messages with POST, their parameters in the query, and everything else with GET.
 
@@ -453,12 +454,12 @@ implement that method alongside `Put`.
 > that URL must now implement `PutContent` to keep saving Telegram avatars,
 > or accept that Telegram users get identicons.
 
-Now all your users have to do is click one of the following links and press **start**
+Now your users open one of the following links and press **start**. With `RequireCode`, they also type the code from the bot into your site.
 `tg://resolve?domain=<botname>&start=<token>` or `https://t.me/<botname>/?start=<token>`
 
 Use the following routes to interact with provider:
 1. `/auth/<providerName>/login` - Obtain auth token. Returns JSON object with `bot` (bot username) and `token` (token itself) fields. The login request lives 10 minutes, and `Run` polls Telegram for updates every 5 seconds.
-2. `/auth/<providerName>/login?token=<token>&site=<site_id>` - Check if auth request has been confirmed (i.e. user pressed start). `site` sets the token's audience; `aud` is not read here. Sets the auth cookie, which is always persistent (`session` is ignored), and returns user info on success, errors with 404 otherwise.
+2. `/auth/<providerName>/login?token=<token>&site=<site_id>` - Check if auth request has been confirmed (i.e. user pressed start). `site` sets the token's audience; `aud` is not read here. On success, sets the auth cookie, which is always persistent (`session` is ignored), and returns user info. Answers 404 if the request is unknown, expired or not confirmed yet. With `RequireCode`, add `&code=<code>`: once the bot has received the start, a check without the code answers 403 `code is required`, so the site knows when to ask for it. A wrong code answers 403 `wrong code`, and the fifth one ends the request; checks without a code don't count.
 
 3. `/auth/<providerName>/logout` - Invalidate user session.
 
