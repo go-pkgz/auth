@@ -37,6 +37,11 @@ const maxAvatarFetchSize = 10 << 20
 // full image.Decode runs. Defends against decompression-bomb inputs.
 const maxAvatarPixels = 16 * 1024 * 1024
 
+// maxJPEGScans caps the number of scans of a jpeg before the full decode. The pixel cap limits memory but not time:
+// a progressive jpeg can have any number of scans of a few dozen bytes, and the decoder goes over every block of the
+// picture for each of them. Encoders write about ten scans.
+const maxJPEGScans = 32
+
 // defaultIdenticonSize is the side, in pixels, of a generated identicon when Proxy.IdenticonSize is not set
 const defaultIdenticonSize = 300
 
@@ -282,7 +287,7 @@ func (p *Proxy) resize(body []byte, limit int) io.Reader {
 	}
 
 	// validate format and dimensions without allocating pixel memory.
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(body))
+	cfg, format, err := image.DecodeConfig(bytes.NewReader(body))
 	if err != nil {
 		// non-image input must never reach the store: refuse and let the caller
 		// fall back to an identicon. Returning the raw bytes here previously let
@@ -303,6 +308,13 @@ func (p *Proxy) resize(body []byte, limit int) io.Reader {
 	if limit <= 0 || (cfg.Width <= limit && cfg.Height <= limit) {
 		p.Logf("[DEBUG] avatar resize(): no resize needed (dim %dx%d, limit %d)", cfg.Width, cfg.Height, limit)
 		return bytes.NewReader(body)
+	}
+
+	if format == "jpeg" {
+		if scans := jpegScans(body); scans > maxJPEGScans {
+			p.Logf("[WARN] avatar resize(): jpeg with %d scans exceeds safe limit", scans)
+			return nil
+		}
 	}
 
 	// dimensions are bounded — full decode is now safe to allocate.
@@ -326,6 +338,49 @@ func (p *Proxy) resize(body []byte, limit int) io.Reader {
 		return bytes.NewReader(body) // fall back to the validated original
 	}
 	return &out
+}
+
+// jpegScans returns the number of scans (SOS segments) image.Decode would process in a jpeg, without decoding it. It
+// follows the segments the way the decoder does: a segment is skipped by its length, the data of a scan up to the next
+// marker, and nothing after EOI is read, so bytes that look like markers in metadata, in an embedded thumbnail or after
+// the image are not counted. On input the decoder refuses, such as a file cut short, it returns the count up to that
+// point, as the full decode refuses the file anyway.
+func jpegScans(data []byte) (scans int) {
+	const (
+		rst0Marker = 0xd0 // restart markers RST0..RST7 have no length and no payload
+		rst7Marker = 0xd7
+		eoiMarker  = 0xd9
+		sosMarker  = 0xda
+	)
+
+	for i := 2; i+1 < len(data); { // starts after SOI
+		marker := data[i+1]
+		switch {
+		case data[i] != 0xff: // entropy-coded data of a scan, or extraneous bytes
+			i++
+		case marker == 0xff: // fill byte in front of a marker
+			i++
+		case marker == 0x00 || (marker >= rst0Marker && marker <= rst7Marker): // stuffed ff in a scan, restart
+			i += 2
+		case marker == eoiMarker:
+			return scans
+		default:
+			if marker == sosMarker {
+				scans++
+			}
+			if i+3 >= len(data) { // the segment length is cut off
+				return scans
+			}
+			// the length counts its own two bytes; the decoder refuses a shorter one or a
+			// segment that runs past the end of data
+			n := int(data[i+2])<<8 | int(data[i+3])
+			if n < 2 || n > len(data)-i-2 {
+				return scans
+			}
+			i += 2 + n
+		}
+	}
+	return scans
 }
 
 // safeImgContentType returns the sniffed Content-Type for img if it is one of the
