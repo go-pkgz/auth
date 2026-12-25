@@ -671,6 +671,7 @@ func TestTelegramLoginHandler_RequireCode(t *testing.T) {
 		}
 		th.requests.data = map[string]tgAuthRequest{tok: {expires: time.Now().Add(time.Hour)}}
 		start = func() string {
+			sent = ""
 			require.NoError(t, th.ProcessUpdate(t.Context(), fmt.Sprintf(getUpdatesResp, tok)))
 			require.Regexp(t, `^your code:\n\d{6}$`, sent)
 			return strings.TrimPrefix(sent, "your code:\n")
@@ -760,6 +761,7 @@ func TestTelegramProcessUpdates_RequireCode(t *testing.T) {
 		require.Len(t, sent, 1)
 		assert.Regexp(t, `^your code:\n\d{6}$`, sent[0])
 		assert.Equal(t, sent[0], "your code:\n"+th.requests.data[tok].code)
+		assert.Equal(t, "telegram_"+authtoken.HashID(sha1.New(), "313131313"), th.requests.data[tok].user.ID)
 	})
 
 	for name, end := range map[string]func(data map[string]tgAuthRequest){
