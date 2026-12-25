@@ -6,6 +6,7 @@ package middleware
 
 import (
 	"bytes"
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -53,6 +54,8 @@ type TokenService interface {
 
 // BasicAuthFunc type is an adapter to allow the use of ordinary functions as BasicAuth.
 // The second return parameter `User` need for add user claims into context of request.
+// Its Attributes map is not copied, so all requests of a stored user share one. AdminOnly and RBAC call the function
+// again for the same request: if it returns a copy of the map, they don't see what UpdateUser changed before them.
 type BasicAuthFunc func(user, passwd string) (ok bool, userInfo token.User, err error)
 
 // ErrorHandlerFunc type is an adapter to allow custom error handling for auth failures.
@@ -98,8 +101,7 @@ func (a *Authenticator) auth(reqAuth bool) func(http.Handler) http.Handler {
 
 			// use admin user basic auth if enabled but ignore when BasicAuthChecker defined
 			if a.BasicAuthChecker == nil && a.basicAdminUser(r) {
-				r = token.SetUserInfo(r, adminUser)
-				h.ServeHTTP(w, r)
+				h.ServeHTTP(w, withAdminUser(r))
 				return
 			}
 
@@ -112,7 +114,7 @@ func (a *Authenticator) auth(reqAuth bool) func(http.Handler) http.Handler {
 						return
 					}
 					if !ok {
-						onError(h, w, r, fmt.Errorf("credentials are wrong for basic auth: %w", err))
+						onError(h, w, r, errors.New("credentials are wrong for basic auth"))
 						return
 					}
 					r = token.SetUserInfo(r, userInfo) // pass user claims into context of incoming request
@@ -387,6 +389,22 @@ func (a *Authenticator) AdminOnly(next http.Handler) http.Handler {
 		next.ServeHTTP(w, r)
 	}
 	return a.auth(true)(http.HandlerFunc(fn)) // enforce auth
+}
+
+// adminAttrsKey is the context key of the admin's attribute map
+type adminAttrsKey struct{}
+
+// withAdminUser returns the request with adminUser in its context. Each request has its own attribute map.
+// AdminOnly and RBAC run auth again, so the map stays with the request to keep what UpdateUser changed in it.
+func withAdminUser(r *http.Request) *http.Request {
+	attrs, ok := r.Context().Value(adminAttrsKey{}).(map[string]any)
+	if !ok {
+		attrs = maps.Clone(adminUser.Attributes)
+		r = r.WithContext(context.WithValue(r.Context(), adminAttrsKey{}, attrs))
+	}
+	user := adminUser
+	user.Attributes = attrs
+	return token.SetUserInfo(r, user)
 }
 
 // basic auth for admin user

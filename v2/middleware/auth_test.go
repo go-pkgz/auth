@@ -1215,6 +1215,76 @@ func TestBasicAdminUserDoesNotLogPassword(t *testing.T) {
 	assert.Contains(t, buf.String(), "admin basic auth failed", "rejection should still be logged")
 }
 
+func TestAuthWithBasicOwnAdminPerRequest(t *testing.T) {
+	a := Authenticator{AdminPasswd: "123456", L: logger.NoOp}
+	h := a.Auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user := token.MustGetUserInfo(r)
+		w.Header().Set("Site", user.StrAttr("site"))
+		if site := r.URL.Query().Get("site"); site != "" {
+			user.SetStrAttr("site", site)
+		}
+	}))
+	for _, url := range []string{"/?site=one", "/"} {
+		req := httptest.NewRequest("GET", url, http.NoBody)
+		req.SetBasicAuth("admin", "123456")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		require.Equal(t, http.StatusOK, rr.Code)
+		assert.Empty(t, rr.Header().Get("Site"), "attribute of another request in %s", url)
+	}
+}
+
+func TestAuthWithBasicAdminUpdatedBeforeAdminOnly(t *testing.T) {
+	a := Authenticator{AdminPasswd: "123456", L: logger.NoOp}
+	upd := UserUpdFunc(func(user token.User) token.User {
+		user.SetStrAttr("site", "one")
+		return user
+	})
+	demote := UserUpdFunc(func(user token.User) token.User {
+		user.SetAdmin(false)
+		return user
+	})
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user := token.MustGetUserInfo(r)
+		w.Header().Set("Site", user.StrAttr("site"))
+	})
+	tbl := []struct {
+		name string
+		h    http.Handler
+		code int
+		site string
+	}{
+		{"admin rights removed", a.Auth(a.UpdateUser(demote)(a.AdminOnly(handler))), http.StatusForbidden, ""},
+		{"admin again in the next request", a.Auth(a.AdminOnly(handler)), http.StatusOK, ""},
+		{"attribute set", a.Auth(a.UpdateUser(upd)(a.AdminOnly(handler))), http.StatusOK, "one"},
+		{"no attribute in the next request", a.Auth(a.AdminOnly(handler)), http.StatusOK, ""},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest("GET", "/", http.NoBody)
+			req.SetBasicAuth("admin", "123456")
+			rr := httptest.NewRecorder()
+			tt.h.ServeHTTP(rr, req)
+			assert.Equal(t, tt.code, rr.Code)
+			assert.Equal(t, tt.site, rr.Header().Get("Site"))
+		})
+	}
+}
+
+func TestAuthWithBasicCheckerWrongCredentialsText(t *testing.T) {
+	var logged string
+	a := Authenticator{
+		BasicAuthChecker: func(string, string) (bool, token.User, error) { return false, token.User{}, nil },
+		L:                logger.Func(func(format string, args ...any) { logged += fmt.Sprintf(format, args...) }),
+	}
+	req := httptest.NewRequest("GET", "/", http.NoBody)
+	req.SetBasicAuth("user", "wrong")
+	rr := httptest.NewRecorder()
+	a.Auth(http.NotFoundHandler()).ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusUnauthorized, rr.Code)
+	assert.Equal(t, "[DEBUG] auth failed, credentials are wrong for basic auth", logged)
+}
+
 func TestAuthWithBasicChecker(t *testing.T) {
 	a := makeTestAuth(t)
 	a.AdminPasswd = "" // disable admin
@@ -1298,6 +1368,7 @@ func TestAdminRequired(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 201, resp.StatusCode, "valid token user, admin")
 
+	t.Cleanup(func() { adminUser.SetAdmin(true) })
 	adminUser.SetAdmin(false)
 	req, err = http.NewRequest("GET", server.URL+"/auth", http.NoBody)
 	require.NoError(t, err)
