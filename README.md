@@ -311,6 +311,8 @@ The provider acts like any other, i.e. will be registered as `/auth/email/login`
 
 Only a signed handshake token that carries this provider's name is accepted for login. Session tokens, confirmations issued by another verify provider, and handshake tokens an application mints without this provider's name are rejected, even though they are signed with the same secret.
 
+An application with its own page for the confirmation can use up a token without calling the HTTP handler. For a provider added with `AddVerifProvider`, take `p` from `Service.Provider(name)` and type-assert `p.Provider` to `provider.VerifyHandler`. Call `Redeem(ctx, confirmation, sessionOnly)` and pass the claims it returns to `TokenService().Set(w, claims)` to start the session. Check errors with `errors.Is`: `provider.ErrConfirmationRefused` is a token that can't sign in, such as one that expired or was used already, and `provider.ErrConfirmationStore` is a failure of the store of used confirmations. Any other error is a failure of the server. A token also counts as refused if `SecretReader` or `AudienceReader` fails, because it can't be checked then.
+
 #### Confirmation token replay protection
 
 Confirmation tokens are one-shot: a token redeemed once cannot be redeemed again within its TTL. This stops anyone with read access to the email link (forwarded mail, mail-gateway logs, mailbox archive) from independently consuming it after the user has. The protection is per token: a message whose template carries both `{{.Token}}` and `{{.LinkToken}}` lets a reader of the message sign in once more with whichever token the user did not use, until it expires. A template that needs the full guarantee carries only one of them.
