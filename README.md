@@ -313,6 +313,12 @@ Only a signed handshake token that carries this provider's name is accepted for 
 
 An application with its own page for the confirmation can use up a token without calling the HTTP handler. For a provider added with `AddVerifProvider`, take `p` from `Service.Provider(name)` and type-assert `p.Provider` to `provider.VerifyHandler`. Call `Redeem(ctx, confirmation, sessionOnly)` and pass the claims it returns to `TokenService().Set(w, claims)` to start the session. Check errors with `errors.Is`: `provider.ErrConfirmationRefused` is a token that can't sign in, such as one that expired or was used already, and `provider.ErrConfirmationStore` is a failure of the store of used confirmations. Any other error is a failure of the server. A token also counts as refused if `SecretReader` or `AudienceReader` fails, because it can't be checked then.
 
+What `Redeem` leaves to the application:
+
+- `ClaimsUpd` has not run on the claims yet, `Set` applies it. To refuse a user by what `ClaimsUpd` sets, such as a `blocked` attribute, call `Set` on a buffered `http.ResponseWriter`, check the claims it returns, and copy the headers to the real response only if the user may sign in.
+- `sessionOnly` decides alone whether the session ends with the browser. The choice made when the message was requested is stored in the token and is not used. To follow it, pass `SessionOnly` from the claims of `TokenService().Parse(confirmation)`.
+- The `from` address of the login request is not returned. `Handshake.From` of the parsed token has it, but nothing has checked it against `Opts.AllowedRedirectHosts`, and anyone can request a message with any `from`. Check the host before redirecting there.
+
 #### Confirmation token replay protection
 
 Confirmation tokens are one-shot: a token redeemed once cannot be redeemed again within its TTL. This stops anyone with read access to the email link (forwarded mail, mail-gateway logs, mailbox archive) from independently consuming it after the user has. The protection is per token: a message whose template carries both `{{.Token}}` and `{{.LinkToken}}` lets a reader of the message sign in once more with whichever token the user did not use, until it expires. A template that needs the full guarantee carries only one of them.
