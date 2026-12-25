@@ -102,6 +102,9 @@ type Opts struct {
 	// still allowed. Making OAuth work in a frame needs document.requestStorageAccess, or the
 	// popup handing a one-shot code to the frame to exchange so Set runs under the embedder's
 	// partition; both are application-side work.
+	//
+	// Turning this off later leaves the partitioned cookies already in browsers until they expire.
+	// Reset does not clear them then, so a user can stay signed in after logout.
 	PartitionedCookies bool
 }
 
