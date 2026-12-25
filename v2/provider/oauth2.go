@@ -1,9 +1,7 @@
 package provider
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -12,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-pkgz/rest"
-	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/oauth2"
 
 	"github.com/go-pkgz/auth/v2/logger"
@@ -113,41 +110,11 @@ func (p Oauth2Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cid, err := randToken()
-	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to make claim's id")
-		return
-	}
-
 	// PKCE (RFC 7636), sent to every server: one without PKCE support ignores the parameters
 	verifier := oauth2.GenerateVerifier()
 
-	aud := r.URL.Query().Get("site") // legacy, for back compat
-	if aud == "" {
-		aud = r.URL.Query().Get("aud")
-	}
-
-	claims := token.Claims{
-		Handshake: &token.Handshake{
-			State:        state,
-			From:         r.URL.Query().Get("from"),
-			CodeVerifier: verifier,
-		},
-		SessionOnly: sessionOnlyFromRequest(r),
-		RegisteredClaims: jwt.RegisteredClaims{
-			ID:        cid,
-			Audience:  []string{aud},
-			ExpiresAt: jwt.NewNumericDate(time.Now().Add(30 * time.Minute)),
-			NotBefore: jwt.NewNumericDate(time.Now().Add(-1 * time.Minute)),
-		},
-		NoAva: r.URL.Query().Get("noava") == "1",
-		AuthProvider: &token.AuthProvider{
-			Name: p.name,
-		},
-	}
-
-	if _, err := p.JwtService.Set(w, claims); err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to set token")
+	claims, ok := p.saveHandshake(w, r, p.name, token.Handshake{State: state, CodeVerifier: verifier})
+	if !ok {
 		return
 	}
 
@@ -169,15 +136,8 @@ func (p Oauth2Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 // AuthHandler fills user info and redirects to "from" url. This is callback url redirected locally by browser
 // GET /callback
 func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
-	oauthClaims, err := handshakeFromCookie(p.JwtService, r)
-	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to get token")
-		return
-	}
-
-	if !isHandshakeFor(oauthClaims, p.name) {
-		// the query may carry unused credentials, keep it out of the log
-		rest.SendErrorJSON(w, withoutQuery(r), p.L, http.StatusForbidden, nil, "invalid handshake token")
+	oauthClaims, ok := p.loadHandshake(w, r, p.name)
+	if !ok {
 		return
 	}
 
@@ -203,78 +163,12 @@ func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	client := p.conf.Client(r.Context(), tok)
-	infoReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, p.infoURL, http.NoBody)
-	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to make user info request")
-		return
-	}
-	uinfo, err := p.infoClient(client).Do(infoReq)
-	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusServiceUnavailable, err, "failed to get client info")
+	u, ok := p.loadUser(w, r, p.infoClient(client), p.infoURL, p.mapUser)
+	if !ok || !p.saveAvatar(w, r, &u, oauthClaims.NoAva, p.avatarClient(client)) {
 		return
 	}
 
-	defer func() {
-		if e := uinfo.Body.Close(); e != nil {
-			p.Logf("[WARN] failed to close response body, %s", e)
-		}
-	}()
-
-	// an error body carries no identity fields, mapping it would hash empty values into a shared id
-	if uinfo.StatusCode < http.StatusOK || uinfo.StatusCode >= http.StatusMultipleChoices {
-		rest.SendErrorJSON(w, r, p.L, http.StatusServiceUnavailable,
-			fmt.Errorf("status %s", uinfo.Status), "failed to get user info")
-		return
-	}
-
-	data, err := io.ReadAll(uinfo.Body)
-	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to read user info")
-		return
-	}
-
-	jData := map[string]any{}
-	if e := json.Unmarshal(data, &jData); e != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, e, "failed to unmarshal user info")
-		return
-	}
-	p.Logf("[DEBUG] got raw user info %s", userDataLogSummary(jData))
-	u := p.mapUser(jData, data)
-	// a user without id is the same user for everyone mapped this way
-	if u.ID == "" {
-		rest.SendErrorJSON(w, r, p.L, http.StatusServiceUnavailable, fmt.Errorf("no user id"), "failed to get user info")
-		return
-	}
-	if oauthClaims.NoAva {
-		u.Picture = "" // reset picture on no avatar request
-	}
-	u, err = setAvatar(r.Context(), p.AvatarSaver, u, p.avatarClient(client))
-	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
-		return
-	}
-
-	cid, err := randToken()
-	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to make claim's id")
-		return
-	}
-	claims := token.Claims{
-		User: &u,
-		RegisteredClaims: jwt.RegisteredClaims{
-			Issuer:   p.Issuer,
-			ID:       cid,
-			Audience: oauthClaims.Audience,
-		},
-		SessionOnly: oauthClaims.SessionOnly,
-		NoAva:       oauthClaims.NoAva,
-		AuthProvider: &token.AuthProvider{
-			Name: p.name,
-		},
-	}
-
-	if _, err = p.JwtService.Set(w, claims); err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to set token")
+	if !p.startSession(w, r, p.name, &u, oauthClaims) {
 		return
 	}
 
@@ -285,18 +179,7 @@ func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 
 	p.Logf("[DEBUG] user info %s", userLogSummary(u))
 
-	// redirect to back url if presented in login query params
-	if oauthClaims.Handshake != nil && oauthClaims.Handshake.From != "" {
-		if !isAllowedRedirect(oauthClaims.Handshake.From, p.URL, p.AllowedRedirectHosts) {
-			p.Logf("[WARN] rejected redirect to disallowed host: %s", redirectHostForLog(oauthClaims.Handshake.From))
-			rest.RenderJSON(w, &u)
-			return
-		}
-		// see-other keeps the redirect a GET whatever method the callback arrived with
-		http.Redirect(w, r, oauthClaims.Handshake.From, http.StatusSeeOther)
-		return
-	}
-	rest.RenderJSON(w, &u)
+	p.redirectBack(w, r, &u, oauthClaims.Handshake.From)
 }
 
 // infoClient returns a copy of the oauth2 client for the user info request. The oauth2 transport adds the
@@ -388,18 +271,4 @@ func urlOrigin(u *url.URL) string {
 }
 
 // LogoutHandler - GET /logout
-func (p Oauth2Handler) LogoutHandler(w http.ResponseWriter, r *http.Request) {
-	if _, _, err := p.JwtService.Get(r); err != nil {
-		// the query can carry a token, which Get leaves unread with DisableJWTQuery
-		rest.SendErrorJSON(w, withoutQuery(r), p.L, http.StatusForbidden, err, "logout not allowed")
-		return
-	}
-	p.JwtService.Reset(w)
-}
-
-func (p Oauth2Handler) makeRedirURL(path string) string {
-	elems := strings.Split(path, "/")
-	newPath := strings.Join(elems[:len(elems)-1], "/")
-
-	return strings.TrimSuffix(p.URL, "/") + strings.TrimSuffix(newPath, "/") + urlCallbackSuffix
-}
+func (p Oauth2Handler) LogoutHandler(w http.ResponseWriter, r *http.Request) { p.logout(w, r) }
