@@ -114,7 +114,7 @@ func (a *Authenticator) auth(reqAuth bool) func(http.Handler) http.Handler {
 						return
 					}
 					if !ok {
-						onError(h, w, r, fmt.Errorf("credentials are wrong for basic auth: %w", err))
+						onError(h, w, r, errors.New("credentials are wrong for basic auth"))
 						return
 					}
 					r = token.SetUserInfo(r, userInfo) // pass user claims into context of incoming request

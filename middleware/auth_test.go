@@ -1271,6 +1271,20 @@ func TestAuthWithBasicAdminUpdatedBeforeAdminOnly(t *testing.T) {
 	}
 }
 
+func TestAuthWithBasicCheckerWrongCredentialsText(t *testing.T) {
+	var logged string
+	a := Authenticator{
+		BasicAuthChecker: func(string, string) (bool, token.User, error) { return false, token.User{}, nil },
+		L:                logger.Func(func(format string, args ...any) { logged += fmt.Sprintf(format, args...) }),
+	}
+	req := httptest.NewRequest("GET", "/", http.NoBody)
+	req.SetBasicAuth("user", "wrong")
+	rr := httptest.NewRecorder()
+	a.Auth(http.NotFoundHandler()).ServeHTTP(rr, req)
+	assert.Equal(t, http.StatusUnauthorized, rr.Code)
+	assert.Equal(t, "[DEBUG] auth failed, credentials are wrong for basic auth", logged)
+}
+
 func TestAuthWithBasicChecker(t *testing.T) {
 	a := makeTestAuth(t)
 	a.AdminPasswd = "" // disable admin
