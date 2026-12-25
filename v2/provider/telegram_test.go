@@ -609,10 +609,14 @@ func TestTelegramLoginHandler_SimultaneousCalls(t *testing.T) {
 	started.Add(2)
 	th := &TelegramHandler{ProviderName: "telegram", L: logger.NoOp, AvatarSaver: waitingAvatarSaver{&started},
 		TokenService: authtoken.NewService(authtoken.Opts{
-			SecretReader: authtoken.SecretFunc(func(string) (string, error) { return "secret", nil }), TokenDuration: time.Hour}),
+			SecretReader: authtoken.SecretFunc(func(string) (string, error) { return "secret", nil }), TokenDuration: time.Hour,
+			ClaimsUpd: authtoken.ClaimsUpdFunc(func(claims authtoken.Claims) authtoken.Claims {
+				claims.User.SetStrAttr("key", "value") // writes to the map the calls share
+				return claims
+			})}),
 	}
-	th.requests.data = map[string]tgAuthRequest{
-		tok: {confirmed: true, expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
+	th.requests.data = map[string]tgAuthRequest{tok: {confirmed: true, expires: time.Now().Add(time.Hour),
+		user: &authtoken.User{ID: "telegram_1", Name: "user", Attributes: map[string]any{"chat_id": "1"}}},
 	}
 
 	codes := make([]int, 2)
@@ -627,6 +631,134 @@ func TestTelegramLoginHandler_SimultaneousCalls(t *testing.T) {
 	}
 	finished.Wait()
 	assert.ElementsMatch(t, []int{http.StatusOK, http.StatusNotFound}, codes, "one of the calls signs in")
+}
+
+func TestTelegramLoginHandler_RequireCode(t *testing.T) {
+	const tok = "registered-token"
+	setup := func(t *testing.T) (start func() (code string), login func(code string) (status int, body string)) {
+		var sent string
+		th := &TelegramHandler{ProviderName: "telegram", L: logger.NoOp, SuccessMsg: "your code:", RequireCode: true,
+			TokenService: authtoken.NewService(authtoken.Opts{
+				SecretReader: authtoken.SecretFunc(func(string) (string, error) { return "secret", nil }), TokenDuration: time.Hour}),
+			Telegram: &TelegramAPIMock{
+				AvatarFunc: func(context.Context, int) (string, error) { return "", nil },
+				SendFunc:   func(_ context.Context, _ int, msg string) error { sent = msg; return nil },
+			},
+		}
+		th.requests.data = map[string]tgAuthRequest{tok: {expires: time.Now().Add(time.Hour)}}
+		start = func() string {
+			require.NoError(t, th.ProcessUpdate(t.Context(), fmt.Sprintf(getUpdatesResp, tok)))
+			require.Regexp(t, `^your code:\n\d{6}$`, sent)
+			return strings.TrimPrefix(sent, "your code:\n")
+		}
+		login = func(code string) (int, string) {
+			w := httptest.NewRecorder()
+			th.LoginHandler(w, httptest.NewRequest("GET", "/?"+url.Values{"token": {tok}, "code": {code}}.Encode(), http.NoBody))
+			return w.Code, w.Body.String()
+		}
+		return start, login
+	}
+
+	t.Run("signs in with the code only", func(t *testing.T) {
+		start, login := setup(t)
+		status, _ := login("")
+		assert.Equal(t, http.StatusNotFound, status, "not confirmed yet")
+		code := start()
+		var body string
+		for range 10 {
+			status, body = login("")
+			assert.Equal(t, http.StatusForbidden, status)
+			assert.Contains(t, body, "code is required")
+		}
+		status, body = login(code + "0")
+		assert.Equal(t, http.StatusForbidden, status)
+		assert.Contains(t, body, "wrong code")
+		status, body = login(code)
+		assert.Equal(t, http.StatusOK, status)
+		assert.Contains(t, body, `"name":"Joe"`)
+		status, _ = login(code)
+		assert.Equal(t, http.StatusNotFound, status, "a token logs in once")
+	})
+
+	t.Run("wrong codes end the request", func(t *testing.T) {
+		start, login := setup(t)
+		code := start()
+		wrong := func() {
+			status, body := login("wrong")
+			assert.Equal(t, http.StatusForbidden, status)
+			assert.Contains(t, body, "wrong code")
+		}
+		for range 4 {
+			wrong()
+		}
+		assert.Equal(t, code, start(), "a second message has the same code and keeps the count")
+		wrong()
+		status, _ := login(code)
+		assert.Equal(t, http.StatusNotFound, status, "the fifth wrong code ends the request")
+	})
+}
+
+func TestTelegramProcessUpdates_RequireCode(t *testing.T) {
+	const tok = "registered-token"
+	setup := func(api TelegramAPI) (th *TelegramHandler, logged *strings.Builder) {
+		logged = &strings.Builder{}
+		th = &TelegramHandler{ProviderName: "telegram", SuccessMsg: "your code:", ErrorMsg: "try again", RequireCode: true, Telegram: api,
+			L: logger.Func(func(format string, args ...any) { fmt.Fprintf(logged, format+"\n", args...) })}
+		th.requests.data = map[string]tgAuthRequest{tok: {expires: time.Now().Add(time.Hour)}}
+		return th, logged
+	}
+
+	t.Run("the code of a failed message is not in the log", func(t *testing.T) {
+		client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+				return nil, errors.New("connection reset")
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"ok":true,"result":{}}`))}, nil
+		})}
+		th, logged := setup(NewTelegramAPI("123:abc", client))
+		require.NoError(t, th.ProcessUpdate(t.Context(), fmt.Sprintf(getUpdatesResp, tok)))
+		code := th.requests.data[tok].code
+		require.Len(t, code, 6)
+		assert.Contains(t, logged.String(), "failed to notify telegram peer")
+		assert.Contains(t, logged.String(), "connection reset")
+		assert.NotContains(t, logged.String(), code)
+	})
+
+	t.Run("another user gets another code", func(t *testing.T) {
+		var sent []string
+		th, _ := setup(&TelegramAPIMock{
+			AvatarFunc: func(context.Context, int) (string, error) { return "", nil },
+			SendFunc:   func(_ context.Context, _ int, msg string) error { sent = append(sent, msg); return nil },
+		})
+		th.requests.data[tok] = tgAuthRequest{expires: time.Now().Add(time.Hour), confirmed: true, code: "first",
+			user: &authtoken.User{ID: "telegram_other"}}
+		require.NoError(t, th.ProcessUpdate(t.Context(), fmt.Sprintf(getUpdatesResp, tok)))
+		require.Len(t, sent, 1)
+		assert.Regexp(t, `^your code:\n\d{6}$`, sent[0])
+		assert.Equal(t, sent[0], "your code:\n"+th.requests.data[tok].code)
+	})
+
+	for name, end := range map[string]func(data map[string]tgAuthRequest){
+		"used":    func(data map[string]tgAuthRequest) { delete(data, tok) },
+		"expired": func(data map[string]tgAuthRequest) { data[tok] = tgAuthRequest{expires: time.Now().Add(-time.Second)} },
+	} {
+		t.Run("no code for a request that ended meanwhile, "+name, func(t *testing.T) {
+			var th *TelegramHandler
+			var sent []string
+			th, _ = setup(&TelegramAPIMock{
+				AvatarFunc: func(context.Context, int) (string, error) {
+					th.requests.Lock()
+					defer th.requests.Unlock()
+					end(th.requests.data)
+					return "", nil
+				},
+				SendFunc: func(_ context.Context, _ int, msg string) error { sent = append(sent, msg); return nil },
+			})
+			require.NoError(t, th.ProcessUpdate(t.Context(), fmt.Sprintf(getUpdatesResp, tok)))
+			assert.Equal(t, []string{"try again"}, sent)
+			assert.Empty(t, th.requests.data[tok].code)
+		})
+	}
 }
 
 func TestTelegramLoginHandler_RetryAfterFailedSet(t *testing.T) {
@@ -655,7 +787,7 @@ func TestTelegramLoginHandler_RetryAfterFailedSet(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, login())
 }
 
-// regression: login error branches logged the request url with a token that still works
+// regression: login error branches logged the request url with a token that still works, and with the code
 func TestTelegramLoginHandler_ErrorsKeepTokenOutOfLog(t *testing.T) {
 	const tok = "confirmed-token"
 	tbl := []struct {
@@ -670,19 +802,20 @@ func TestTelegramLoginHandler_ErrorsKeepTokenOutOfLog(t *testing.T) {
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
 			var logged strings.Builder
-			th := &TelegramHandler{ProviderName: "telegram", AvatarSaver: mockAvatarSaverVerif{err: tt.avatarErr},
+			th := &TelegramHandler{ProviderName: "telegram", RequireCode: true, AvatarSaver: mockAvatarSaverVerif{err: tt.avatarErr},
 				L: logger.Func(func(format string, args ...any) { fmt.Fprintf(&logged, format+"\n", args...) }),
 				TokenService: authtoken.NewService(authtoken.Opts{TokenDuration: time.Hour,
 					SecretReader: authtoken.SecretFunc(func(string) (string, error) { return "secret", tt.secretErr })}),
 			}
 			th.requests.data = map[string]tgAuthRequest{
-				tok: {confirmed: true, expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
+				tok: {confirmed: true, code: "123456", expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
 			}
 			w := httptest.NewRecorder()
-			th.LoginHandler(w, httptest.NewRequest("GET", "/?token="+tok, http.NoBody))
+			th.LoginHandler(w, httptest.NewRequest("GET", "/?code=123456&token="+tok, http.NoBody))
 			assert.Equal(t, http.StatusInternalServerError, w.Code)
 			assert.Contains(t, logged.String(), tt.body)
 			assert.NotContains(t, logged.String(), tok)
+			assert.NotContains(t, logged.String(), "123456")
 		})
 	}
 }
