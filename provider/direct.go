@@ -135,6 +135,7 @@ func (p DirectHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 
 // scrubPasswordFromRequest makes the request for the log. If the query has the password or can't be parsed, only
 // the parameters of the login stay: a part of a password that is not escaped can look like another parameter.
+// a misplaced separator can put passwd= and the password inside another login value.
 func (p DirectHandler) scrubPasswordFromRequest(r *http.Request) *http.Request {
 	if r == nil || r.URL == nil {
 		return r
@@ -144,8 +145,9 @@ func (p DirectHandler) scrubPasswordFromRequest(r *http.Request) *http.Request {
 	if !found && err == nil && !strings.Contains(r.URL.RawQuery, "passwd") {
 		return r
 	}
-	for key := range q {
-		if key != "user" && key != "aud" && key != "session" && key != "sess" {
+	for key, vals := range q {
+		login := key == "user" || key == "aud" || key == "session" || key == "sess"
+		if !login || strings.Contains(strings.Join(vals, "&"), "passwd=") {
 			q.Del(key)
 		}
 	}
