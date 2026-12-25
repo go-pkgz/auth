@@ -131,6 +131,27 @@ func TestJWT_SliceAttrAfterParse(t *testing.T) {
 	assert.Equal(t, []string{"g1", "g2"}, parsed.User.SliceAttr("groups"))
 }
 
+func TestJWT_EmptySecret(t *testing.T) {
+	secrets := map[string]string{"site1": "secret of site1"}
+	j := NewService(Opts{AudSecrets: true, SecretReader: SecretFunc(func(aud string) (string, error) { return secrets[aud], nil })})
+
+	claims := Claims{User: &User{ID: "id1", Name: "name1"}}
+	claims.Audience = "site1"
+	tkn, err := j.Token(claims)
+	require.NoError(t, err)
+	_, err = j.Parse(tkn)
+	require.NoError(t, err)
+
+	claims.Audience = "site2"
+	_, err = j.Token(claims)
+	require.EqualError(t, err, "can't get secret: it is empty")
+
+	tkn, err = jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte{})
+	require.NoError(t, err)
+	_, err = j.Parse(tkn)
+	require.EqualError(t, err, "can't get secret: it is empty")
+}
+
 func TestJWT_Parse(t *testing.T) {
 	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore)})
 	claims, err := j.Parse(testJwtValid)
