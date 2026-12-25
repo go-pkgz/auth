@@ -8,7 +8,6 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"strings"
 	"time"
 
 	"github.com/go-pkgz/rest"
@@ -80,7 +79,7 @@ func (p DirectHandler) Name() string { return p.ProviderName }
 //	  "aud": "bar"
 //	}
 func (p DirectHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
-	logReq := p.scrubPasswordFromRequest(r)
+	logReq := withoutQuery(r)
 	creds, err := p.getCredentials(w, r)
 	if err != nil {
 		rest.SendErrorJSON(w, logReq, p.L, http.StatusBadRequest, err, "failed to parse credentials")
@@ -131,32 +130,6 @@ func (p DirectHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rest.RenderJSON(w, claims.User)
-}
-
-// scrubPasswordFromRequest makes the request for the log. If the query has the password or can't be parsed, only
-// the parameters of the login stay: a part of a password that is not escaped can look like another parameter.
-// a misplaced separator can put passwd= and the password inside another login value.
-func (p DirectHandler) scrubPasswordFromRequest(r *http.Request) *http.Request {
-	if r == nil || r.URL == nil {
-		return r
-	}
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	_, found := q["passwd"]
-	if !found && err == nil && !strings.Contains(r.URL.RawQuery, "passwd") {
-		return r
-	}
-	for key, vals := range q {
-		login := key == "user" || key == "aud" || key == "session" || key == "sess"
-		if !login || strings.Contains(strings.Join(vals, "&"), "passwd=") {
-			q.Del(key)
-		}
-	}
-	if found {
-		q.Set("passwd", "<redacted>")
-	}
-	rc := r.Clone(r.Context())
-	rc.URL.RawQuery = q.Encode()
-	return rc
 }
 
 // getCredentials extracts user and password from request
@@ -212,14 +185,11 @@ func (p DirectHandler) getCredentials(w http.ResponseWriter, r *http.Request) (c
 func hideValue(err error) error {
 	var escapeErr url.EscapeError
 	var syntaxErr *json.SyntaxError
-	var typeErr *json.UnmarshalTypeError
 	switch {
 	case errors.As(err, &escapeErr):
 		return errors.New("invalid URL escape")
 	case errors.As(err, &syntaxErr):
 		return fmt.Errorf("invalid JSON at offset %d", syntaxErr.Offset)
-	case errors.As(err, &typeErr):
-		return fmt.Errorf("wrong type of JSON value for %q", typeErr.Field)
 	default:
 		return err
 	}
