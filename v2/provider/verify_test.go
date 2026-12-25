@@ -24,16 +24,22 @@ import (
 	"github.com/go-pkgz/auth/v2/token"
 )
 
-// nolint
+// tokens signed for each run of the tests, so they don't expire one day
 var (
-	testConfirmedToken      = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJyZW1hcms0MiIsImV4cCI6MTg2MDMwNzQxMiwibmJmIjoxNTYwMzA1NTUyLCJoYW5kc2hha2UiOnsiaWQiOiJ0ZXN0MTIzOjpibGFoQHVzZXIuY29tIn0sImF1dGhfcHJvdmlkZXIiOnsibmFtZSI6InRlc3QifX0.tgkx6qozC1lVhR3jHs6y3eVi8qGinGnObdDwv2LUI3g`
-	testConfirmedBadIDToken = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJyZW1hcms0MiIsImV4cCI6MTg2MDMwNzQxMiwibmJmIjoxNTYwMzA1NTUyLCJoYW5kc2hha2UiOnsiaWQiOiJibGFoQHVzZXIuY29tIn0sImF1dGhfcHJvdmlkZXIiOnsibmFtZSI6InRlc3QifX0.kjrAzVsUab-AufSp_ktH10srvbwfC6tSHW6uyLhuW84`
-	testConfirmedGravatar   = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJyZW1hcms0MiIsImV4cCI6MTg2MDMwNzQxMiwibmJmIjoxNTYwMzA1NTUyLCJoYW5kc2hha2UiOnsiaWQiOiJncmF2YTo6ZWVmcmV0c291bEBnbWFpbC5jb20ifSwiYXV0aF9wcm92aWRlciI6eyJuYW1lIjoidGVzdCJ9fQ.wiQ-SdXOYeORaKurYlWFcOFiYKEmxY520xW3CkKHiZw`
-	testConfirmedExpired    = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJyZW1hcms0MiIsImV4cCI6MTU2MDMwNzQxMiwibmJmIjoxNTYwMzA1NTUyLCJoYW5kc2hha2UiOnsiaWQiOiJ0ZXN0MTIzOjpibGFoQHVzZXIuY29tIn0sImF1dGhfcHJvdmlkZXIiOnsibmFtZSI6InRlc3QifX0.1LEpvDlxIBHcL0ZYiKMuyunjmM3yGV63d1OKkE1s450`
+	testConfirmedToken = signTestToken(jwt.MapClaims{
+		"handshake": handshakeID("test123::blah@user.com"), "auth_provider": providerName("test")})
+	testConfirmedBadIDToken = signTestToken(jwt.MapClaims{
+		"handshake": handshakeID("blah@user.com"), "auth_provider": providerName("test")})
+	testConfirmedGravatar = signTestToken(jwt.MapClaims{
+		"handshake": handshakeID("grava::eefretsoul@gmail.com"), "auth_provider": providerName("test")})
+	testConfirmedExpired = signTestToken(jwt.MapClaims{"exp": time.Now().Add(-time.Minute).Unix(),
+		"handshake": handshakeID("test123::blah@user.com"), "auth_provider": providerName("test")})
 	// signed with the same secret but not issued by this provider's confirmation step
-	testForeignHandshakeToken = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJyZW1hcms0MiIsImV4cCI6MTg2MDMwNzQxMiwibmJmIjoxNTYwMzA1NTUyLCJoYW5kc2hha2UiOnsiaWQiOiJ0ZXN0MTIzOjpibGFoQHVzZXIuY29tIn19.D8AvAunK7Tj-P6P56VyaoZ-hyA6U8duZ9HV8-ACEya8`
-	testOtherProviderToken    = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJyZW1hcms0MiIsImV4cCI6MTg2MDMwNzQxMiwibmJmIjoxNTYwMzA1NTUyLCJoYW5kc2hha2UiOnsiaWQiOiJ0ZXN0MTIzOjpibGFoQHVzZXIuY29tIn0sImF1dGhfcHJvdmlkZXIiOnsibmFtZSI6Im90aGVyIn19.SPqYgomQ2HM9dUUDG4mk8aPDPw-xheq6C1UDer8S3io`
-	testSessionToken          = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJyZW1hcms0MiIsImV4cCI6MTg2MDMwNzQxMiwibmJmIjoxNTYwMzA1NTUyLCJ1c2VyIjp7Im5hbWUiOiJ0ZXN0MTIzIiwiaWQiOiJ0ZXN0XzYzYzEwMTc4MzhlNTY3YTUyNjgwMDc5MDgwNWVhZTRkYzk3NTQwMmIifSwiYXV0aF9wcm92aWRlciI6eyJuYW1lIjoidGVzdCJ9fQ.WrZuBnHuXnYz4jUim4m6YVpZs7zEgtIi78plDgdCUjE`
+	testForeignHandshakeToken = signTestToken(jwt.MapClaims{"handshake": handshakeID("test123::blah@user.com")})
+	testOtherProviderToken    = signTestToken(jwt.MapClaims{
+		"handshake": handshakeID("test123::blah@user.com"), "auth_provider": providerName("other")})
+	testSessionToken = signTestToken(jwt.MapClaims{"auth_provider": providerName("test"),
+		"user": map[string]string{"name": "test123", "id": "test_63c1017838e567a526800790805eae4dc975402b"}})
 )
 
 func TestVerifyHandler_LoginSendsWithRequestContext(t *testing.T) {
@@ -1192,4 +1198,20 @@ type mockAvatarSaverVerif struct {
 
 func (a mockAvatarSaverVerif) Put(token.User, *http.Client) (avatarURL string, err error) {
 	return a.url, a.err
+}
+
+func handshakeID(id string) map[string]string    { return map[string]string{"id": id} }
+func providerName(name string) map[string]string { return map[string]string{"name": name} }
+
+// signTestToken adds the audience and the times to the claims, an hour to live unless they have an expiry
+func signTestToken(claims jwt.MapClaims) string {
+	claims["aud"], claims["nbf"] = "remark42", time.Now().Add(-time.Hour).Unix()
+	if _, ok := claims["exp"]; !ok {
+		claims["exp"] = time.Now().Add(time.Hour).Unix()
+	}
+	tkn, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("secret"))
+	if err != nil {
+		panic(err)
+	}
+	return tkn
 }
