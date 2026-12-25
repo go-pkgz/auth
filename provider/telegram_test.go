@@ -687,6 +687,40 @@ func TestTelegramLoginHandler_ErrorsKeepTokenOutOfLog(t *testing.T) {
 	}
 }
 
+func TestTelegramHandler_WithoutLogger(t *testing.T) {
+	// regression: a handler built without a logger panicked on the first failure it logged
+	t.Run("failed poll in Run", func(t *testing.T) {
+		origPoll := apiPollInterval
+		t.Cleanup(func() { apiPollInterval = origPoll })
+		apiPollInterval = time.Millisecond
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		polls := 0
+		th := &TelegramHandler{ProviderName: "telegram", Telegram: &TelegramAPIMock{
+			BotInfoFunc: botInfoFunc,
+			GetUpdatesFunc: func(context.Context) (*telegramUpdate, error) {
+				if polls++; polls == 2 {
+					cancel()
+				}
+				return nil, errors.New("telegram api unavailable")
+			},
+		}}
+		require.NotPanics(t, func() { assert.ErrorIs(t, th.Run(ctx), context.Canceled) })
+		assert.GreaterOrEqual(t, polls, 2, "polling goes on after a failed poll")
+	})
+
+	t.Run("failed answer in ProcessUpdate", func(t *testing.T) {
+		th := &TelegramHandler{ProviderName: "telegram", Telegram: &TelegramAPIMock{
+			SendFunc: func(context.Context, int, string) error { return errors.New("telegram api unavailable") },
+		}}
+		require.NotPanics(t, func() {
+			assert.NoError(t, th.ProcessUpdate(context.Background(), fmt.Sprintf(getUpdatesResp, "unknown")))
+		})
+		assert.Len(t, th.Telegram.(*TelegramAPIMock).SendCalls(), 1)
+	})
+}
+
 func TestTelegramProcessUpdates_ChatIDAttribute(t *testing.T) {
 	tests := []struct {
 		name     string
