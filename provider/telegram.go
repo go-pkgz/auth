@@ -59,7 +59,8 @@ type TelegramHandler struct {
 	// is looked up. If it returns true, the handler skips the message without an answer. Set it when the bot also
 	// takes tokens for something else, such as subscriptions to notifications: without it a token the handler
 	// does not know is answered with ErrorMsg. The goroutine of Run, or the caller of ProcessUpdate, waits for it,
-	// so it must be safe for concurrent use and return quickly.
+	// so it must be safe for concurrent use and return quickly. Run discards a skipped message. If another part of
+	// the application needs it, receive the updates there and pass them to that part and to ProcessUpdate.
 	IgnoreToken func(token string) bool
 
 	run atomic.Int32 // non-zero if Run goroutine has started
