@@ -71,7 +71,7 @@ High for correctness, compatibility and anything touching credentials, identity 
 attributes or redirect validation. Report those even when the trigger needs an operator mistake, because
 the operator is a third party we never hear from.
 
-Lower for style. The project pins its own linters (`.golangci.yml`, golangci-lint v2.15.0 in CI) and a
+Lower for style. The project pins its own linters (`.golangci.yml`, golangci-lint v2.16.0 in CI) and a
 formatter; findings a configured tool already owns are noise. Line length is 140, not 120.
 
 A finding must name an observable symptom and a trigger that actually occurs. An untested branch with no
@@ -101,8 +101,8 @@ defect behind it, or two code paths differing with nothing visible differing, is
 
 Root and v2 are tested separately; `go test ./...` from the root does not reach the v2 module. Package
 runs use `-p 1`, as in CI. `auth_test.go` binds the fixed localhost ports 8089 and 18084; the `provider/`
-tests take their ports from the kernel. Mongo-backed tests run only with `ENABLE_MONGO_TESTS=true`, so a
-local run skipping them is expected and not a failure.
+tests take their ports from the kernel. Mongo-backed tests run only when `ENABLE_MONGO_TESTS`
+is set, to any value, so a local run skipping them is expected and not a failure.
 
 ## Authorship
 
