@@ -727,9 +727,8 @@ func (tg *tgAPI) request(ctx context.Context, method string, data any) error {
 
 	retry := false // set by every attempt, read by the classifier right after it
 	rpt := repeater.NewFixed(3, time.Millisecond*50)
-	// with ctx finished the repeater makes no other attempt and returns the error of ctx, which errors.Is matches
-	rpt.SetErrorClassifier(func(error) bool { return retry || ctx.Err() != nil })
-	return rpt.Do(ctx, func() error {
+	rpt.SetErrorClassifier(func(error) bool { return retry })
+	err := rpt.Do(ctx, func() error {
 		retry = readOnly
 		url := fmt.Sprintf("%s/bot%s/%s", tg.baseURL, tg.token, method)
 
@@ -761,6 +760,10 @@ func (tg *tgAPI) request(ctx context.Context, method string, data any) error {
 
 		return nil
 	})
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err() // redaction turns the client's error into plain text, which errors.Is doesn't match
+	}
+	return err
 }
 
 // redactToken removes the bot token from an error before it reaches a log. The upstream decides

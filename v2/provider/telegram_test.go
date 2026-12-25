@@ -1289,18 +1289,25 @@ func TestTgAPI_SendRepeatedWhenNotConnected(t *testing.T) {
 
 // regression: a canceled send returned a redacted text error that errors.Is did not match
 func TestTgAPI_SendCanceled(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	var calls atomic.Int32
-	tg, cleanup := prepareTgAPI(t, func(_ http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
-		cancel()
-		<-r.Context().Done()
-	})
-	defer cleanup()
+	for _, attempt := range []int32{1, 3} {
+		t.Run(fmt.Sprintf("attempt %d", attempt), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var calls atomic.Int32
+			tg, cleanup := prepareTgAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) < attempt {
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				cancel()
+				<-r.Context().Done()
+			})
+			defer cleanup()
 
-	require.ErrorIs(t, tg.Send(ctx, 123, "hello"), context.Canceled)
-	assert.Equal(t, int32(1), calls.Load(), "the message is not sent again")
+			require.ErrorIs(t, tg.Send(ctx, 123, "hello"), context.Canceled)
+			assert.Equal(t, attempt, calls.Load(), "the message is not sent again")
+		})
+	}
 }
 
 const profilePhotosResp = `{
