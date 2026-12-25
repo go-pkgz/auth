@@ -85,99 +85,93 @@ func (a *Authenticator) Trace(next http.Handler) http.Handler {
 	return a.auth(false)(next)
 }
 
-// auth implements all logic for authentication (reqAuth=true) and tracing (reqAuth=false)
+// auth serves a request with its user in the context. A request authenticate refuses is answered with 401
+// when reqAuth is true, and served as it came when it is false
 func (a *Authenticator) auth(reqAuth bool) func(http.Handler) http.Handler {
-
-	onError := func(h http.Handler, w http.ResponseWriter, r *http.Request, err error) {
-		if !reqAuth { // if no auth required allow to proceeded on error
-			h.ServeHTTP(w, r)
-			return
-		}
-		a.Logf("[DEBUG] auth failed, %v", err)
-		a.errResponse(w, r, http.StatusUnauthorized, err)
-	}
-
-	f := func(h http.Handler) http.Handler {
-		fn := func(w http.ResponseWriter, r *http.Request) {
-
-			// use admin user basic auth if enabled but ignore when BasicAuthChecker defined
-			if a.BasicAuthChecker == nil && a.basicAdminUser(r) {
-				h.ServeHTTP(w, withAdminUser(r))
+	return func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			withUser, err := a.authenticate(w, r)
+			if err == nil {
+				h.ServeHTTP(w, withUser)
 				return
 			}
-
-			// use custom basic auth if BasicAuthChecker defined
-			if a.BasicAuthChecker != nil {
-				if user, passwd, isBasicAuth := r.BasicAuth(); isBasicAuth {
-					ok, userInfo, err := a.BasicAuthChecker(user, passwd)
-					if err != nil {
-						onError(h, w, r, fmt.Errorf("basic auth check failed: %w", err))
-						return
-					}
-					if !ok {
-						onError(h, w, r, errors.New("credentials are wrong for basic auth"))
-						return
-					}
-					r = token.SetUserInfo(r, userInfo) // pass user claims into context of incoming request
-					h.ServeHTTP(w, r)
-					return
-				}
+			if !reqAuth {
+				h.ServeHTTP(w, r)
+				return
 			}
+			a.Logf("[DEBUG] auth failed, %v", err)
+			a.errResponse(w, r, http.StatusUnauthorized, err)
+		})
+	}
+}
 
-			claims, tkn, err := a.JWTService.Get(r)
+// authenticate returns the request with its user in the context, from basic auth or else from the token.
+// It writes cookies to w when it refreshes an expired token, and expires them when it refuses the user of a token
+func (a *Authenticator) authenticate(w http.ResponseWriter, r *http.Request) (*http.Request, error) {
+	// use admin user basic auth if enabled but ignore when BasicAuthChecker defined
+	if a.BasicAuthChecker == nil && a.basicAdminUser(r) {
+		return withAdminUser(r), nil
+	}
+
+	// use custom basic auth if BasicAuthChecker defined
+	if a.BasicAuthChecker != nil {
+		if name, passwd, isBasicAuth := r.BasicAuth(); isBasicAuth {
+			ok, user, err := a.BasicAuthChecker(name, passwd)
 			if err != nil {
-				onError(h, w, r, fmt.Errorf("can't get token: %w", err))
-				return
+				return nil, fmt.Errorf("basic auth check failed: %w", err)
 			}
-
-			if claims.Handshake != nil { // handshake in token indicates special use cases, not for login
-				onError(h, w, r, fmt.Errorf("invalid kind of token"))
-				return
+			if !ok {
+				return nil, errors.New("credentials are wrong for basic auth")
 			}
-
-			if claims.User == nil {
-				onError(h, w, r, fmt.Errorf("no user info presented in the claim"))
-				return
-			}
-
-			if claims.User != nil { // if uinfo in token populate it to context
-				// validator passed by client and performs check on token or/and claims
-				if a.Validator != nil && !a.Validator.Validate(tkn, claims) {
-					a.resetCookies(w, r, tkn)
-					onError(h, w, r, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID))
-					return
-				}
-
-				// check if user provider is allowed
-				if !a.isProviderAllowed(&claims) {
-					a.resetCookies(w, r, tkn)
-					onError(h, w, r, fmt.Errorf("user %s/%s provider is not allowed", claims.User.Name, claims.User.ID))
-					return
-				}
-
-				if a.JWTService.IsExpired(claims) {
-					refreshed, err := a.refreshExpiredToken(w, claims, tkn)
-					if errors.Is(err, errRefreshRejected) {
-						a.resetCookies(w, r, tkn)
-						onError(h, w, r, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID))
-						return
-					}
-					if err != nil {
-						a.resetCookies(w, r, tkn)
-						onError(h, w, r, fmt.Errorf("can't refresh token: %w", err))
-						return
-					}
-					claims = refreshed
-				}
-
-				r = token.SetUserInfo(r, *claims.User) // populate user info to request context
-			}
-
-			h.ServeHTTP(w, r)
+			return token.SetUserInfo(r, user), nil
 		}
-		return http.HandlerFunc(fn)
 	}
-	return f
+
+	claims, tkn, err := a.JWTService.Get(r)
+	if err != nil {
+		return nil, fmt.Errorf("can't get token: %w", err)
+	}
+	if claims.Handshake != nil { // handshake in token indicates special use cases, not for login
+		return nil, fmt.Errorf("invalid kind of token")
+	}
+	if claims.User == nil {
+		return nil, fmt.Errorf("no user info presented in the claim")
+	}
+
+	user, err := a.tokenUser(w, claims, tkn)
+	if err != nil {
+		a.resetCookies(w, r, tkn)
+		return nil, err
+	}
+	return token.SetUserInfo(r, user), nil
+}
+
+// tokenUser returns the user of the claims Get returned for tkn, or an error when the Validator or the list of
+// providers refuses them. The claims of an expired token are refreshed first
+func (a *Authenticator) tokenUser(w http.ResponseWriter, claims token.Claims, tkn string) (token.User, error) {
+	if a.isBlocked(tkn, claims) {
+		return token.User{}, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID)
+	}
+	if !a.isProviderAllowed(&claims) {
+		return token.User{}, fmt.Errorf("user %s/%s provider is not allowed", claims.User.Name, claims.User.ID)
+	}
+	if !a.JWTService.IsExpired(claims) {
+		return *claims.User, nil
+	}
+
+	refreshed, err := a.refreshExpiredToken(w, claims, tkn)
+	if errors.Is(err, errRefreshRejected) {
+		return token.User{}, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID)
+	}
+	if err != nil {
+		return token.User{}, fmt.Errorf("can't refresh token: %w", err)
+	}
+	return *refreshed.User, nil
+}
+
+// isBlocked reports whether the Validator, when there is one, refuses the claims
+func (a *Authenticator) isBlocked(tkn string, claims token.Claims) bool {
+	return a.Validator != nil && !a.Validator.Validate(tkn, claims)
 }
 
 // isProviderAllowed checks if user provider is allowed.
@@ -212,19 +206,8 @@ var errRefreshRejected = errors.New("refreshed claims rejected")
 // the request, before the new cookies reach w. Refused claims are neither written nor cached
 func (a *Authenticator) refreshExpiredToken(w http.ResponseWriter, claims token.Claims, tkn string) (token.Claims, error) {
 
-	// cache refreshed claims for given token in order to eliminate multiple refreshes for concurrent requests.
-	// a copy per request, as UpdateUser and handlers change user attributes; an expired entry is refreshed again
-	if a.RefreshCache != nil {
-		if stored, ok := a.RefreshCache.Get(tkn); ok && !a.JWTService.IsExpired(stored) {
-			cached, err := decodedClaims(stored, hasNumber(stored))
-			if err != nil {
-				return token.Claims{}, fmt.Errorf("can't read cached claims: %w", err)
-			}
-			if a.Validator != nil && !a.Validator.Validate(tkn, cached) {
-				return token.Claims{}, errRefreshRejected
-			}
-			return cached, nil
-		}
+	if cached, ok, err := a.cachedClaims(tkn); ok || err != nil {
+		return cached, err
 	}
 
 	claims.ExpiresAt = nil // this will cause now+duration for refreshed token
@@ -247,7 +230,7 @@ func (a *Authenticator) refreshExpiredToken(w http.ResponseWriter, claims token.
 	if len(c.Audience) == 1 { // as Get does for a token it reads
 		c.User.Audience = c.Audience[0]
 	}
-	if a.Validator != nil && !a.Validator.Validate(tkn, c) {
+	if a.isBlocked(tkn, c) {
 		return token.Claims{}, errRefreshRejected
 	}
 	var stored token.Claims
@@ -271,6 +254,26 @@ func (a *Authenticator) refreshExpiredToken(w http.ResponseWriter, claims token.
 
 	a.Logf("[DEBUG] token refreshed for %s", claims.User.ID)
 	return c, nil
+}
+
+// cachedClaims returns the claims an earlier request refreshed the same token to, which saves concurrent
+// requests a refresh each. It is a copy per request, as UpdateUser and handlers change user attributes. ok is
+// false without an entry and for an expired one, which is refreshed again
+func (a *Authenticator) cachedClaims(tkn string) (claims token.Claims, ok bool, err error) {
+	if a.RefreshCache == nil {
+		return token.Claims{}, false, nil
+	}
+	stored, ok := a.RefreshCache.Get(tkn)
+	if !ok || a.JWTService.IsExpired(stored) {
+		return token.Claims{}, false, nil
+	}
+	if claims, err = decodedClaims(stored, hasNumber(stored)); err != nil {
+		return token.Claims{}, false, fmt.Errorf("can't read cached claims: %w", err)
+	}
+	if a.isBlocked(tkn, claims) {
+		return token.Claims{}, false, errRefreshRejected
+	}
+	return claims, true, nil
 }
 
 // decodedClaims returns the claims as a later request reads them from the token, through JSON. ClaimsUpd
