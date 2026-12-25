@@ -397,7 +397,7 @@ Next initialize TelegramHandler with following parameters:
 	2. An http.Client for accessing Telegram API's
 * `ChatIDAttribute` - optional. The user ID stays the hashed `telegram_...` value; when this key is set, a fresh login also stores the user's raw Telegram chat ID as a string attribute under it (read with `user.StrAttr(key)`), so the app can message the user through the bot. Leave it empty unless the app needs the raw ID: the attribute goes into the JWT and the `/auth/user` and login responses. Users with tokens issued before the key was set get the attribute on their next login.
 
-For a proxy in front of the Telegram API, use `provider.NewTelegramAPIWithBaseURL(token, client, baseURL)` in place of `provider.NewTelegramAPI`; it returns an error for a base URL that is not an absolute http or https URL. An empty base URL, or one made only of slashes, selects the public Telegram API.
+For a proxy in front of the Telegram API, use `provider.NewTelegramAPIWithBaseURL(token, client, baseURL)` in place of `provider.NewTelegramAPI`; it returns an error for a base URL that is not an absolute http or https URL. An empty base URL, or one made only of slashes, selects the public Telegram API. The proxy has to accept both GET and POST: the client sends messages with POST, their parameters in the query, and everything else with GET.
 
 ```go
 token := os.Getenv("TELEGRAM_TOKEN")

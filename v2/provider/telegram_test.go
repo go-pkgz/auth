@@ -655,6 +655,38 @@ func TestTelegramLoginHandler_RetryAfterFailedSet(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, login())
 }
 
+// regression: login error branches logged the request url with a token that still works
+func TestTelegramLoginHandler_ErrorsKeepTokenOutOfLog(t *testing.T) {
+	const tok = "confirmed-token"
+	tbl := []struct {
+		name      string
+		avatarErr error
+		secretErr error
+		body      string
+	}{
+		{name: "avatar save failed", avatarErr: errors.New("avatar save error"), body: "failed to save avatar to proxy"},
+		{name: "set token failed", secretErr: errors.New("no secret"), body: "failed to set token"},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			var logged strings.Builder
+			th := &TelegramHandler{ProviderName: "telegram", AvatarSaver: mockAvatarSaverVerif{err: tt.avatarErr},
+				L: logger.Func(func(format string, args ...any) { fmt.Fprintf(&logged, format+"\n", args...) }),
+				TokenService: authtoken.NewService(authtoken.Opts{TokenDuration: time.Hour,
+					SecretReader: authtoken.SecretFunc(func(string) (string, error) { return "secret", tt.secretErr })}),
+			}
+			th.requests.data = map[string]tgAuthRequest{
+				tok: {confirmed: true, expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
+			}
+			w := httptest.NewRecorder()
+			th.LoginHandler(w, httptest.NewRequest("GET", "/?token="+tok, http.NoBody))
+			assert.Equal(t, http.StatusInternalServerError, w.Code)
+			assert.Contains(t, logged.String(), tt.body)
+			assert.NotContains(t, logged.String(), tok)
+		})
+	}
+}
+
 func TestTelegramProcessUpdates_ChatIDAttribute(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1234,14 +1266,48 @@ func TestTgAPI_SendNotRepeatedOnLostAnswer(t *testing.T) {
 }
 
 func TestTgAPI_SendRepeatedWhenNotConnected(t *testing.T) {
-	var calls atomic.Int32
-	dialer := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
-		calls.Add(1)
-		return nil, &net.OpError{Op: "dial", Err: errors.New("connection refused")}
-	}}
-	tg := NewTelegramAPI("xxxsupersecretxxx", &http.Client{Transport: dialer})
-	require.Error(t, tg.Send(t.Context(), 123, "hello"))
-	assert.Equal(t, int32(3), calls.Load())
+	tbl := []struct {
+		name  string
+		proxy func(*http.Request) (*url.URL, error)
+	}{
+		{name: "telegram", proxy: nil},
+		{name: "proxy", proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: "proxy.example.com:3128"})},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			tr := &http.Transport{Proxy: tt.proxy, DialContext: func(context.Context, string, string) (net.Conn, error) {
+				calls.Add(1)
+				return nil, &net.OpError{Op: "dial", Err: errors.New("connection refused")}
+			}}
+			tg := NewTelegramAPI("xxxsupersecretxxx", &http.Client{Transport: tr})
+			require.Error(t, tg.Send(t.Context(), 123, "hello"))
+			assert.Equal(t, int32(3), calls.Load())
+		})
+	}
+}
+
+// regression: a canceled send returned a redacted text error that errors.Is did not match
+func TestTgAPI_SendCanceled(t *testing.T) {
+	for _, attempt := range []int32{1, 3} {
+		t.Run(fmt.Sprintf("attempt %d", attempt), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var calls atomic.Int32
+			tg, cleanup := prepareTgAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) < attempt {
+					w.WriteHeader(http.StatusTooManyRequests)
+					return
+				}
+				cancel()
+				<-r.Context().Done()
+			})
+			defer cleanup()
+
+			require.ErrorIs(t, tg.Send(ctx, 123, "hello"), context.Canceled)
+			assert.Equal(t, attempt, calls.Load(), "the message is not sent again")
+		})
+	}
 }
 
 const profilePhotosResp = `{
