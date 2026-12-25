@@ -331,14 +331,13 @@ func TestAppleHandlerMakeRedirURL(t *testing.T) {
 
 func TestAppleHandler_LoginHandler(t *testing.T) {
 
-	teardown := prepareAppleOauthTest(t, 8981, 8982, nil, testIDTokenOverride{})
-	defer teardown()
+	loginURL, _ := prepareAppleOauthTest(t, nil, testIDTokenOverride{})
 
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-	resp, err := client.Get("http://localhost:8981/login?site=remark")
+	resp, err := client.Get(loginURL + "/login?site=remark")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	body, err := io.ReadAll(resp.Body)
@@ -374,16 +373,14 @@ func TestAppleHandler_LoginHandler(t *testing.T) {
 }
 
 func TestAppleHandler_LoginHandlerAudAndNoAva(t *testing.T) {
-	loginPort, authPort := freePort(t), freePort(t)
-	teardown := prepareAppleOauthTest(t, loginPort, authPort, nil, testIDTokenOverride{})
-	defer teardown()
+	loginURL, _ := prepareAppleOauthTest(t, nil, testIDTokenOverride{})
 
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
 	// aud is the alias of site, and noava is carried into the token as the oauth2 providers do
-	resp, err := client.Get(fmt.Sprintf("http://localhost:%d/login?aud=remark&noava=1", loginPort))
+	resp, err := client.Get(loginURL + "/login?aud=remark&noava=1")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -401,22 +398,21 @@ func TestAppleHandler_LoginHandlerFromRejectsExternalHost(t *testing.T) {
 	enablePolicy := func(p *Params) {
 		p.AllowedRedirectHosts = token.AllowedHostsFunc(func() ([]string, error) { return nil, nil })
 	}
-	teardown := prepareAppleOauthTest(t, 8987, 8988, nil, testIDTokenOverride{}, enablePolicy)
-	defer teardown()
+	loginURL, _ := prepareAppleOauthTest(t, nil, testIDTokenOverride{}, enablePolicy)
 
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if !strings.HasPrefix(req.URL.Host, "localhost") {
+			if !strings.HasPrefix(req.URL.Host, "127.0.0.1") {
 				return fmt.Errorf("blocked external redirect to %s", req.URL)
 			}
 			return nil
 		},
 	}
 
-	resp, err := client.Get("http://localhost:8987/login?site=remark&from=https://evil.example.com/phish")
+	resp, err := client.Get(loginURL + "/login?site=remark&from=https://evil.example.com/phish")
 	require.NoError(t, err, "no external redirect expected — fix should reject evil host")
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -435,14 +431,13 @@ func TestAppleHandler_LoginHandlerFromRejectsExternalHost(t *testing.T) {
 // TestAppleHandler_LoginHandlerSessionOnly proves the session flag set on the login
 // request survives the callback, which used to hardcode a persistent cookie.
 func TestAppleHandler_LoginHandlerSessionOnly(t *testing.T) {
-	teardown := prepareAppleOauthTest(t, 8993, 8994, nil, testIDTokenOverride{})
-	defer teardown()
+	loginURL, _ := prepareAppleOauthTest(t, nil, testIDTokenOverride{})
 
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-	resp, err := client.Get("http://localhost:8993/login?site=remark&session=1")
+	resp, err := client.Get(loginURL + "/login?site=remark&session=1")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode)
@@ -459,14 +454,13 @@ func TestAppleHandler_LoginHandlerSessionOnly(t *testing.T) {
 
 func TestAppleHandler_LoginHandler_RejectsWrongIssuer(t *testing.T) {
 	override := testIDTokenOverride{iss: "https://attacker.example.com"}
-	teardown := prepareAppleOauthTest(t, 8983, 8984, nil, override)
-	defer teardown()
+	loginURL, _ := prepareAppleOauthTest(t, nil, override)
 
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-	resp, err := client.Get("http://localhost:8983/login?site=remark")
+	resp, err := client.Get(loginURL + "/login?site=remark")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "wrong issuer must be rejected at the handler boundary")
@@ -484,14 +478,13 @@ func TestAppleHandler_LoginHandler_RejectsWrongIssuer(t *testing.T) {
 // team can mint a token for itself and replay it here.
 func TestAppleHandler_LoginHandler_RejectsWrongAudience(t *testing.T) {
 	override := testIDTokenOverride{aud: "other.example.com"}
-	teardown := prepareAppleOauthTest(t, 8985, 8986, nil, override)
-	defer teardown()
+	loginURL, _ := prepareAppleOauthTest(t, nil, override)
 
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-	resp, err := client.Get("http://localhost:8985/login?site=remark")
+	resp, err := client.Get(loginURL + "/login?site=remark")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "wrong audience must be rejected at the handler boundary")
@@ -505,28 +498,24 @@ func TestAppleHandler_LoginHandler_RejectsWrongAudience(t *testing.T) {
 // The user id is built from sub, so each of them must end in 403 with no auth cookie set.
 func TestAppleHandler_LoginHandler_RejectsUnusableSubject(t *testing.T) {
 	tests := []struct {
-		name      string
-		loginPort int
-		authPort  int
-		mutate    func(claims jwt.MapClaims)
+		name   string
+		mutate func(claims jwt.MapClaims)
 	}{
-		{name: "missing sub", loginPort: 8967, authPort: 8968, mutate: func(claims jwt.MapClaims) { delete(claims, "sub") }},
-		{name: "null sub", loginPort: 8969, authPort: 8970, mutate: func(claims jwt.MapClaims) { claims["sub"] = nil }},
-		{name: "numeric sub", loginPort: 8975, authPort: 8976, mutate: func(claims jwt.MapClaims) { claims["sub"] = 12345 }},
-		{name: "empty sub", loginPort: 8977, authPort: 8978, mutate: func(claims jwt.MapClaims) { claims["sub"] = "" }},
+		{name: "missing sub", mutate: func(claims jwt.MapClaims) { delete(claims, "sub") }},
+		{name: "null sub", mutate: func(claims jwt.MapClaims) { claims["sub"] = nil }},
+		{name: "numeric sub", mutate: func(claims jwt.MapClaims) { claims["sub"] = 12345 }},
+		{name: "empty sub", mutate: func(claims jwt.MapClaims) { claims["sub"] = "" }},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			teardown := prepareAppleOauthTest(t, tt.loginPort, tt.authPort, nil, testIDTokenOverride{mutate: tt.mutate})
-			defer teardown()
+			loginURL, _ := prepareAppleOauthTest(t, nil, testIDTokenOverride{mutate: tt.mutate})
 
 			jar, err := cookiejar.New(nil)
 			require.NoError(t, err)
 			client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-			loginURL := fmt.Sprintf("http://localhost:%d/login?site=remark", tt.loginPort)
-			resp, err := client.Get(loginURL)
+			resp, err := client.Get(loginURL + "/login?site=remark")
 			require.NoError(t, err, "the callback must answer, a panic in it drops the connection")
 			defer resp.Body.Close()
 			assert.Equal(t, http.StatusForbidden, resp.StatusCode, "id_token without a usable sub must be rejected")
@@ -540,20 +529,19 @@ func TestAppleHandler_LoginHandler_RejectsUnusableSubject(t *testing.T) {
 
 func TestAppleHandler_LogoutHandler(t *testing.T) {
 
-	teardown := prepareAppleOauthTest(t, 8691, 8692, nil, testIDTokenOverride{})
-	defer teardown()
+	loginURL, _ := prepareAppleOauthTest(t, nil, testIDTokenOverride{})
 
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-	req, err := http.NewRequest("GET", "http://localhost:8691/logout", http.NoBody)
+	req, err := http.NewRequest("GET", loginURL+"/logout", http.NoBody)
 	require.Nil(t, err)
 	resp, err := client.Do(req)
 	require.Nil(t, err)
 	assert.Equal(t, 403, resp.StatusCode, "user not lagged in")
 
-	req, err = http.NewRequest("GET", "http://localhost:8691/logout", http.NoBody)
+	req, err = http.NewRequest("GET", loginURL+"/logout", http.NoBody)
 	require.NoError(t, err)
 	expiration := int(365 * 24 * time.Hour.Seconds()) //nolint
 	req.AddCookie(&http.Cookie{Name: "JWT", Value: testJwtValid, HttpOnly: true, Path: "/", MaxAge: expiration, Secure: false})
@@ -572,16 +560,12 @@ func TestAppleHandler_LogoutHandler(t *testing.T) {
 
 func TestAppleHandler_Exchange(t *testing.T) {
 	var testResponseToken string
-	teardown := prepareAppleOauthTest(t, 8981, 8982, &testResponseToken, testIDTokenOverride{})
-	defer teardown()
+	_, authURL := prepareAppleOauthTest(t, &testResponseToken, testIDTokenOverride{})
 
 	ah, err := prepareAppleHandlerTest("", []string{})
 	require.Nil(t, err)
 
-	ah.endpoint = oauth2.Endpoint{
-		AuthURL:  fmt.Sprintf("http://localhost:%d/login/oauth/authorize", 8981),
-		TokenURL: fmt.Sprintf("http://localhost:%d/login/oauth/access_token", 8982),
-	}
+	ah.endpoint = oauth2.Endpoint{AuthURL: authURL + "/login/oauth/authorize", TokenURL: authURL + "/login/oauth/access_token"}
 
 	testAppleResponse := appleVerificationResponse{}
 	err = ah.exchange(context.Background(), "1122334455", "url/callback", &testAppleResponse)
@@ -822,7 +806,9 @@ func prepareAppleHandlerTest(responseMode string, scopes []string) (*AppleHandle
 	return NewApple(p, aCfg, cl)
 }
 
-func prepareAppleOauthTest(t *testing.T, loginPort, authPort int, testToken *string, override testIDTokenOverride, paramOpts ...func(*Params)) func() {
+func prepareAppleOauthTest(t *testing.T, testToken *string, override testIDTokenOverride, paramOpts ...func(*Params)) (loginURL, authURL string) {
+	loginLn, loginURL := listenLocal(t)
+	authLn, authURL := listenLocal(t)
 	signKey, testJWK := createTestSignKeyPairs(t)
 	provider, err := prepareAppleHandlerTest("", []string{})
 	assert.NoError(t, err)
@@ -831,15 +817,15 @@ func prepareAppleOauthTest(t *testing.T, loginPort, authPort int, testToken *str
 	filePath, cancelCtx := prepareTestPrivateKey(t)
 	if cancelCtx == nil {
 		t.Fatal(fmt.Errorf("failed to create test private key file"))
-		return nil
 	}
+	t.Cleanup(cancelCtx) // delete test private key file
 
 	provider.name = "mock"
 	provider.endpoint = oauth2.Endpoint{
-		AuthURL:  fmt.Sprintf("http://localhost:%d/login/oauth/authorize", authPort),
-		TokenURL: fmt.Sprintf("http://localhost:%d/login/oauth/access_token", authPort),
+		AuthURL:  authURL + "/login/oauth/authorize",
+		TokenURL: authURL + "/login/oauth/access_token",
 	}
-	provider.conf.jwkURL = fmt.Sprintf("http://localhost:%d/keys", authPort)
+	provider.conf.jwkURL = authURL + "/keys"
 
 	provider.PrivateKeyLoader = LoadApplePrivateKeyFromFile(filePath)
 	require.NoError(t, err)
@@ -876,19 +862,18 @@ func prepareAppleOauthTest(t *testing.T, loginPort, authPort int, testToken *str
 
 	svc := Service{Provider: provider}
 
-	ts := &http.Server{Addr: fmt.Sprintf(":%d", loginPort), Handler: http.HandlerFunc(svc.Handler)} //nolint:gosec
+	ts := &http.Server{Handler: http.HandlerFunc(svc.Handler)} //nolint:gosec
 
 	count := 0
 	useIDs := []string{"myuser1", "myuser2"} // user for first ans second calls
 
 	oauth := &http.Server{ //nolint:gosec
-		Addr: fmt.Sprintf(":%d", authPort),
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[MOCK OAUTH] request %s %s %+v", r.Method, r.URL, r.Header)
 			switch {
 			case strings.HasPrefix(r.URL.Path, "/login/oauth/authorize"):
 				state := r.URL.Query().Get("state")
-				w.Header().Add("Location", fmt.Sprintf("http://localhost:%d/callback?state=%s", loginPort, state))
+				w.Header().Add("Location", fmt.Sprintf("%s/callback?state=%s", loginURL, state))
 				w.WriteHeader(302)
 			case strings.HasPrefix(r.URL.Path, "/login/oauth/access_token"):
 				err := r.ParseForm()
@@ -968,15 +953,10 @@ func prepareAppleOauthTest(t *testing.T, loginPort, authPort int, testToken *str
 		}),
 	}
 
-	startServer(t, oauth)
-	startServer(t, ts)
+	startServer(t, authLn, oauth)
+	startServer(t, loginLn, ts)
 
-	return func() {
-
-		assert.NoError(t, ts.Close())
-		assert.NoError(t, oauth.Close())
-		cancelCtx() // delete test private key file
-	}
+	return loginURL, authURL
 }
 
 // testIDTokenOverride lets a test inject a token with non-default iss/aud
@@ -1106,13 +1086,12 @@ ODIRe1AuTyHceAbewn8b462yEWKARdpd9AjQW5SIVPfdsz5B6GlYQ5LdYKtznTuy
 // replies 405, leaving the popup on an error page even though the session
 // cookie was already set. 303 makes the browser retrieve it with GET instead.
 func TestAppleHandler_AuthHandlerFormPostRedirectsWithSeeOther(t *testing.T) {
-	teardown := prepareAppleOauthTest(t, 8997, 8998, nil, testIDTokenOverride{})
-	defer teardown()
+	loginURL, _ := prepareAppleOauthTest(t, nil, testIDTokenOverride{})
 
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 
-	from := "http://localhost:8997/web/iframe.html?selfClose"
+	from := loginURL + "/web/iframe.html?selfClose"
 
 	// stop at the callback hop, the handshake cookie and state are replayed as a form post below
 	var callbackURL *url.URL
@@ -1126,13 +1105,13 @@ func TestAppleHandler_AuthHandlerFormPostRedirectsWithSeeOther(t *testing.T) {
 		},
 	}
 
-	resp, err := client.Get("http://localhost:8997/login?site=remark&from=" + url.QueryEscape(from))
+	resp, err := client.Get(loginURL + "/login?site=remark&from=" + url.QueryEscape(from))
 	require.NoError(t, err)
 	require.NoError(t, resp.Body.Close())
 	require.NotNil(t, callbackURL, "login must reach the callback hop")
 
 	form := url.Values{"state": {callbackURL.Query().Get("state")}, "code": {"code"}}
-	req, err := http.NewRequest(http.MethodPost, "http://localhost:8997/callback", strings.NewReader(form.Encode()))
+	req, err := http.NewRequest(http.MethodPost, loginURL+"/callback", strings.NewReader(form.Encode()))
 	require.NoError(t, err)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
@@ -1150,8 +1129,7 @@ func TestAppleHandler_AuthHandlerFormPostRedirectsWithSeeOther(t *testing.T) {
 }
 
 func TestAppleHandler_AuthHandlerReadsHandshakeFromCookieOnly(t *testing.T) {
-	teardown := prepareAppleOauthTest(t, 8961, 8962, nil, testIDTokenOverride{})
-	defer teardown()
+	loginURL, _ := prepareAppleOauthTest(t, nil, testIDTokenOverride{})
 
 	startLogin := func(t *testing.T) (state, handshake string) {
 		t.Helper()
@@ -1167,11 +1145,11 @@ func TestAppleHandler_AuthHandlerReadsHandshakeFromCookieOnly(t *testing.T) {
 				return nil
 			},
 		}
-		resp, err := client.Get("http://localhost:8961/login?site=remark")
+		resp, err := client.Get(loginURL + "/login?site=remark")
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
 		require.NotNil(t, callbackURL)
-		u, err := url.Parse("http://localhost:8961/")
+		u, err := url.Parse(loginURL + "/")
 		require.NoError(t, err)
 		for _, c := range jar.Cookies(u) {
 			if c.Name == "JWT" {
@@ -1188,7 +1166,7 @@ func TestAppleHandler_AuthHandlerReadsHandshakeFromCookieOnly(t *testing.T) {
 	}{
 		{name: "query", req: func(state, handshake string) *http.Request {
 			form := url.Values{"state": {state}, "code": {"code"}}
-			r, err := http.NewRequest(http.MethodPost, "http://localhost:8961/callback?token="+url.QueryEscape(handshake),
+			r, err := http.NewRequest(http.MethodPost, loginURL+"/callback?token="+url.QueryEscape(handshake),
 				strings.NewReader(form.Encode()))
 			require.NoError(t, err)
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -1196,7 +1174,7 @@ func TestAppleHandler_AuthHandlerReadsHandshakeFromCookieOnly(t *testing.T) {
 		}},
 		{name: "header", req: func(state, handshake string) *http.Request {
 			form := url.Values{"state": {state}, "code": {"code"}}
-			r, err := http.NewRequest(http.MethodPost, "http://localhost:8961/callback", strings.NewReader(form.Encode()))
+			r, err := http.NewRequest(http.MethodPost, loginURL+"/callback", strings.NewReader(form.Encode()))
 			require.NoError(t, err)
 			r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			r.Header.Set("X-JWT", handshake)

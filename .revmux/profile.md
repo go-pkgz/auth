@@ -99,9 +99,10 @@ defect behind it, or two code paths differing with nothing visible differing, is
 
 ## Testing notes
 
-Root and v2 are tested separately; `go test ./...` from the root does not reach the v2 module. Many tests
-bind fixed localhost ports in the 898x/899x range, so package runs use `-p 1`. Mongo-backed tests run only
-with `ENABLE_MONGO_TESTS=true`, so a local run skipping them is expected and not a failure.
+Root and v2 are tested separately; `go test ./...` from the root does not reach the v2 module. Package
+runs use `-p 1`, as in CI. `auth_test.go` binds the fixed localhost ports 8089 and 18084; the `provider/`
+tests take their ports from the kernel. Mongo-backed tests run only with `ENABLE_MONGO_TESTS=true`, so a
+local run skipping them is expected and not a failure.
 
 ## Authorship
 

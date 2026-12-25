@@ -44,15 +44,14 @@ func (h *rememberLastBearerTokenHook) hook(s string, user token.User, o oauth2.T
 
 func TestOauth2Login(t *testing.T) {
 
-	teardown := prepOauth2Test(t, 8981, 8982, nil)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil)
 
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
 	// check non-admin, permanent
-	resp, err := client.Get("http://localhost:8981/login?site=remark")
+	resp, err := client.Get(loginURL + "/login?site=remark")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	body, err := io.ReadAll(resp.Body)
@@ -83,7 +82,7 @@ func TestOauth2Login(t *testing.T) {
 	assert.Equal(t, "remark", claims.Audience)
 
 	// check admin user
-	resp, err = client.Get("http://localhost:8981/login?site=remark")
+	resp, err = client.Get(loginURL + "/login?site=remark")
 	assert.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	body, err = io.ReadAll(resp.Body)
@@ -98,15 +97,14 @@ func TestOauth2Login(t *testing.T) {
 func TestOauth2LoginBearerTokenHook(t *testing.T) {
 
 	btHook := rememberLastBearerTokenHook{}
-	teardown := prepOauth2Test(t, 8981, 8982, btHook.hook)
-	defer teardown()
+	loginURL := prepOauth2Test(t, btHook.hook)
 
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
 	// check non-admin, permanent
-	resp, err := client.Get("http://localhost:8981/login?site=remark")
+	resp, err := client.Get(loginURL + "/login?site=remark")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 
@@ -115,7 +113,7 @@ func TestOauth2LoginBearerTokenHook(t *testing.T) {
 	assert.Equal(t, "MTQ0NjJkZmQ5OTM2NDE1ZTZjNGZmZjI3", btHook.LastToken.AccessToken)
 
 	// check admin user
-	resp, err = client.Get("http://localhost:8981/login?site=remark")
+	resp, err = client.Get(loginURL + "/login?site=remark")
 	assert.NoError(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 
@@ -126,15 +124,14 @@ func TestOauth2LoginBearerTokenHook(t *testing.T) {
 
 func TestOauth2LoginSessionOnly(t *testing.T) {
 
-	teardown := prepOauth2Test(t, 8981, 8982, nil)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil)
 
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
 	// check non-admin, session
-	resp, err := client.Get("http://localhost:8981/login?site=remark&session=1")
+	resp, err := client.Get(loginURL + "/login?site=remark&session=1")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	assert.Equal(t, 2, len(resp.Cookies()))
@@ -160,15 +157,14 @@ func TestOauth2LoginSessionOnly(t *testing.T) {
 
 func TestOauth2LoginNoAva(t *testing.T) {
 
-	teardown := prepOauth2Test(t, 8981, 8982, nil)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil)
 
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
 	// check non-admin, session
-	resp, err := client.Get("http://localhost:8981/login?site=remark&noava=1")
+	resp, err := client.Get(loginURL + "/login?site=remark&noava=1")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	assert.Equal(t, 2, len(resp.Cookies()))
@@ -195,20 +191,19 @@ func TestOauth2LoginNoAva(t *testing.T) {
 
 func TestOauth2Logout(t *testing.T) {
 
-	teardown := prepOauth2Test(t, 8691, 8692, nil)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil)
 
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-	req, err := http.NewRequest("GET", "http://localhost:8691/logout", http.NoBody)
+	req, err := http.NewRequest("GET", loginURL+"/logout", http.NoBody)
 	require.Nil(t, err)
 	resp, err := client.Do(req)
 	require.Nil(t, err)
 	assert.Equal(t, 403, resp.StatusCode, "user not lagged in")
 
-	req, err = http.NewRequest("GET", "http://localhost:8691/logout", http.NoBody)
+	req, err = http.NewRequest("GET", loginURL+"/logout", http.NoBody)
 	require.NoError(t, err)
 	expiration := int(365 * 24 * time.Hour.Seconds()) //nolint
 	req.AddCookie(&http.Cookie{Name: "JWT", Value: testJwtValid, HttpOnly: true, Path: "/", MaxAge: expiration, Secure: false})
@@ -235,22 +230,20 @@ func TestOauth2InitProvider(t *testing.T) {
 }
 
 func TestOauth2InvalidHandler(t *testing.T) {
-	teardown := prepOauth2Test(t, 8691, 8692, nil)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil)
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get("http://localhost:8691/login_bad")
+	resp, err := client.Get(loginURL + "/login_bad")
 	require.Nil(t, err)
 	assert.Equal(t, 404, resp.StatusCode)
 
-	resp, err = client.Post("http://localhost:8691/login", "", nil)
+	resp, err = client.Post(loginURL+"/login", "", nil)
 	require.Nil(t, err)
 	assert.Equal(t, 500, resp.StatusCode)
 }
 
 func TestOauth2AuthHandlerReadsHandshakeFromCookieOnly(t *testing.T) {
-	teardown := prepOauth2Test(t, 8971, 8972, nil)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil)
 
 	noRedirect := func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	startLogin := func(t *testing.T) (callbackURL, handshake string) {
@@ -258,7 +251,7 @@ func TestOauth2AuthHandlerReadsHandshakeFromCookieOnly(t *testing.T) {
 		jar, err := cookiejar.New(nil)
 		require.NoError(t, err)
 		client := &http.Client{Jar: jar, Timeout: 5 * time.Second, CheckRedirect: noRedirect}
-		resp, err := client.Get("http://localhost:8971/login?site=remark")
+		resp, err := client.Get(loginURL + "/login?site=remark")
 		require.NoError(t, err)
 		require.NoError(t, resp.Body.Close())
 		require.Equal(t, http.StatusFound, resp.StatusCode)
@@ -335,22 +328,21 @@ func TestOauth2LoginFromRejectsExternalHost(t *testing.T) {
 	enablePolicy := func(p *Params) {
 		p.AllowedRedirectHosts = token.AllowedHostsFunc(func() ([]string, error) { return nil, nil })
 	}
-	teardown := prepOauth2Test(t, 8981, 8982, nil, enablePolicy)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil, enablePolicy)
 
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if !strings.HasPrefix(req.URL.Host, "localhost") {
+			if !strings.HasPrefix(req.URL.Host, "127.0.0.1") {
 				return fmt.Errorf("blocked external redirect to %s", req.URL)
 			}
 			return nil
 		},
 	}
 
-	resp, err := client.Get("http://localhost:8981/login?site=remark&from=https://evil.example.com/phish")
+	resp, err := client.Get(loginURL + "/login?site=remark&from=https://evil.example.com/phish")
 	require.NoError(t, err, "no external redirect expected — fix should reject evil host")
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -364,8 +356,7 @@ func TestOauth2LoginFromAllowsAllowlistedHost(t *testing.T) {
 	enablePolicy := func(p *Params) {
 		p.AllowedRedirectHosts = token.AllowedHostsFunc(func() ([]string, error) { return []string{"trusted.example.com"}, nil })
 	}
-	teardown := prepOauth2Test(t, 8985, 8986, nil, enablePolicy)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil, enablePolicy)
 
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
@@ -381,7 +372,7 @@ func TestOauth2LoginFromAllowsAllowlistedHost(t *testing.T) {
 		},
 	}
 
-	resp, err := client.Get("http://localhost:8985/login?site=remark&from=https://trusted.example.com/back")
+	resp, err := client.Get(loginURL + "/login?site=remark&from=https://trusted.example.com/back")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusSeeOther, resp.StatusCode, "must 303-redirect to trusted host")
@@ -399,14 +390,13 @@ func TestOauth2LoginDoesNotLogUserProfile(t *testing.T) {
 			fmt.Fprintf(&logBuf, format, args...)
 		})
 	}
-	teardown := prepOauth2Test(t, 8991, 8992, nil, captureLog)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil, captureLog)
 
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-	resp, err := client.Get("http://localhost:8991/login?site=remark")
+	resp, err := client.Get(loginURL + "/login?site=remark")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -477,8 +467,7 @@ func TestOauth2LoginSendsPKCEChallenge(t *testing.T) {
 
 func TestOauth2CallbackWithoutPKCEVerifier(t *testing.T) {
 	// a login started before PKCE support has no verifier in its handshake; the callback must not send one
-	teardown := prepOauth2Test(t, 8695, 8696, nil)
-	defer teardown()
+	loginURL := prepOauth2Test(t, nil)
 
 	jwtSvc := token.NewService(token.Opts{SecretReader: token.SecretFunc(mockKeyStore), SecureCookies: false,
 		TokenDuration: time.Hour, CookieDuration: days31})
@@ -494,7 +483,7 @@ func TestOauth2CallbackWithoutPKCEVerifier(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	req, err := http.NewRequest(http.MethodGet, "http://localhost:8695/callback?code=g0ZGZmNjVmOWI&state=pre-pkce-state", http.NoBody)
+	req, err := http.NewRequest(http.MethodGet, loginURL+"/callback?code=g0ZGZmNjVmOWI&state=pre-pkce-state", http.NoBody)
 	require.NoError(t, err)
 	req.AddCookie(&http.Cookie{Name: "JWT", Value: hs})
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -542,15 +531,16 @@ func TestOauth2LoginRejectsFailedUserInfo(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			loginPort, authPort := 8995, 8996
+			loginLn, loginURL := listenLocal(t)
+			authLn, authURL := listenLocal(t)
 			prov := Oauth2Handler{
 				name: "mock",
 				endpoint: oauth2.Endpoint{
-					AuthURL:  fmt.Sprintf("http://localhost:%d/login/oauth/authorize", authPort),
-					TokenURL: fmt.Sprintf("http://localhost:%d/login/oauth/access_token", authPort),
+					AuthURL:  authURL + "/login/oauth/authorize",
+					TokenURL: authURL + "/login/oauth/access_token",
 				},
 				scopes:  []string{"user:email"},
-				infoURL: fmt.Sprintf("http://localhost:%d/user", authPort),
+				infoURL: authURL + "/user",
 				mapUser: func(data UserData, _ []byte) token.User {
 					return token.User{ID: "mock_" + data.Value("id"), Name: data.Value("name")}
 				},
@@ -570,14 +560,13 @@ func TestOauth2LoginRejectsFailedUserInfo(t *testing.T) {
 				Issuer: "remark42", AvatarSaver: &mockAvatarSaver{}, L: captureLog}, prov)
 			svc := Service{Provider: prov}
 
-			ts := &http.Server{Addr: fmt.Sprintf(":%d", loginPort), Handler: http.HandlerFunc(svc.Handler)} //nolint:gosec
-			oauth := &http.Server{                                                                          //nolint:gosec
-				Addr: fmt.Sprintf(":%d", authPort),
+			ts := &http.Server{Handler: http.HandlerFunc(svc.Handler)} //nolint:gosec
+			oauth := &http.Server{                                     //nolint:gosec
 				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch {
 					case strings.HasPrefix(r.URL.Path, "/login/oauth/authorize"):
-						w.Header().Add("Location", fmt.Sprintf("http://localhost:%d/callback?code=g0ZGZmNjVmOWI&state=%s",
-							loginPort, r.URL.Query().Get("state")))
+						w.Header().Add("Location", fmt.Sprintf("%s/callback?code=g0ZGZmNjVmOWI&state=%s",
+							loginURL, r.URL.Query().Get("state")))
 						w.WriteHeader(302)
 					case strings.HasPrefix(r.URL.Path, "/login/oauth/access_token"):
 						w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -593,18 +582,14 @@ func TestOauth2LoginRejectsFailedUserInfo(t *testing.T) {
 				}),
 			}
 
-			startServer(t, oauth)
-			startServer(t, ts)
-			defer func() {
-				assert.NoError(t, ts.Close())
-				assert.NoError(t, oauth.Close())
-			}()
+			startServer(t, authLn, oauth)
+			startServer(t, loginLn, ts)
 
 			jar, err := cookiejar.New(nil)
 			require.NoError(t, err)
 			client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-			resp, err := client.Get(fmt.Sprintf("http://localhost:%d/login?site=remark", loginPort))
+			resp, err := client.Get(loginURL + "/login?site=remark")
 			require.NoError(t, err)
 			defer func() { assert.NoError(t, resp.Body.Close()) }()
 			body, err := io.ReadAll(resp.Body)
@@ -741,16 +726,17 @@ func TestOauth2LoginRejectsEmptyUserID(t *testing.T) {
 	assert.Empty(t, resp.Cookies(), "no auth cookie on failed login")
 }
 
-func prepOauth2Test(t *testing.T, loginPort, authPort int, btHook BearerTokenHook, paramOpts ...func(*Params)) func() {
-
+func prepOauth2Test(t *testing.T, btHook BearerTokenHook, paramOpts ...func(*Params)) string {
+	loginLn, loginURL := listenLocal(t)
+	authLn, authURL := listenLocal(t)
 	provider := Oauth2Handler{
 		name: "mock",
 		endpoint: oauth2.Endpoint{
-			AuthURL:  fmt.Sprintf("http://localhost:%d/login/oauth/authorize", authPort),
-			TokenURL: fmt.Sprintf("http://localhost:%d/login/oauth/access_token", authPort),
+			AuthURL:  authURL + "/login/oauth/authorize",
+			TokenURL: authURL + "/login/oauth/access_token",
 		},
 		scopes:  []string{"user:email"},
-		infoURL: fmt.Sprintf("http://localhost:%d/user", authPort),
+		infoURL: authURL + "/user",
 		mapUser: func(data UserData, _ []byte) token.User {
 			userInfo := token.User{
 				ID:      "mock_" + data.Value("id"),
@@ -789,7 +775,7 @@ func prepOauth2Test(t *testing.T, loginPort, authPort int, btHook BearerTokenHoo
 	provider = initOauth2Handler(params, provider)
 	svc := Service{Provider: provider}
 
-	ts := &http.Server{Addr: fmt.Sprintf(":%d", loginPort), Handler: http.HandlerFunc(svc.Handler)} //nolint:gosec
+	ts := &http.Server{Handler: http.HandlerFunc(svc.Handler)} //nolint:gosec
 
 	count := 0
 	useIDs := []string{"myuser1", "myuser2"} // user for first ans second calls
@@ -798,7 +784,6 @@ func prepOauth2Test(t *testing.T, loginPort, authPort int, btHook BearerTokenHoo
 	var challenge, challengeMethod string // recorded by the authorize endpoint, checked by the token endpoint
 
 	oauth := &http.Server{ //nolint:gosec
-		Addr: fmt.Sprintf(":%d", authPort),
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			log.Printf("[MOCK OAUTH] request %s %s %+v", r.Method, r.URL, r.Header)
 			switch {
@@ -807,8 +792,8 @@ func prepOauth2Test(t *testing.T, loginPort, authPort int, btHook BearerTokenHoo
 				challenge, challengeMethod = r.URL.Query().Get("code_challenge"), r.URL.Query().Get("code_challenge_method")
 				pkceMu.Unlock()
 				state := r.URL.Query().Get("state")
-				w.Header().Add("Location", fmt.Sprintf("http://localhost:%d/callback?code=g0ZGZmNjVmOWI&state=%s",
-					loginPort, state))
+				w.Header().Add("Location", fmt.Sprintf("%s/callback?code=g0ZGZmNjVmOWI&state=%s",
+					loginURL, state))
 				w.WriteHeader(302)
 			case strings.HasPrefix(r.URL.Path, "/login/oauth/access_token"):
 				// behave as a server enforcing PKCE: a challenge requires the matching verifier,
@@ -859,13 +844,10 @@ func prepOauth2Test(t *testing.T, loginPort, authPort int, btHook BearerTokenHoo
 		}),
 	}
 
-	startServer(t, oauth)
-	startServer(t, ts)
+	startServer(t, authLn, oauth)
+	startServer(t, loginLn, ts)
 
-	return func() {
-		assert.NoError(t, ts.Close())
-		assert.NoError(t, oauth.Close())
-	}
+	return loginURL
 }
 
 func mockKeyStore(string) (string, error) { return "12345", nil }
