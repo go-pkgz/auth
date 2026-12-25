@@ -3,9 +3,12 @@ package provider
 import (
 	"crypto/sha1" //nolint
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/go-pkgz/rest"
@@ -130,16 +133,26 @@ func (p DirectHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 	rest.RenderJSON(w, claims.User)
 }
 
+// scrubPasswordFromRequest makes the request for the log. If the query has the password or can't be parsed, only
+// the parameters of the login stay: a part of a password that is not escaped can look like another parameter.
 func (p DirectHandler) scrubPasswordFromRequest(r *http.Request) *http.Request {
 	if r == nil || r.URL == nil {
 		return r
 	}
-	if _, ok := r.URL.Query()["passwd"]; !ok {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	_, found := q["passwd"]
+	if !found && err == nil && !strings.Contains(r.URL.RawQuery, "passwd") {
 		return r
 	}
+	for key := range q {
+		if key != "user" && key != "aud" && key != "session" && key != "sess" {
+			q.Del(key)
+		}
+	}
+	if found {
+		q.Set("passwd", "<redacted>")
+	}
 	rc := r.Clone(r.Context())
-	q := rc.URL.Query()
-	q.Set("passwd", "<redacted>")
 	rc.URL.RawQuery = q.Encode()
 	return rc
 }
@@ -176,14 +189,14 @@ func (p DirectHandler) getCredentials(w http.ResponseWriter, r *http.Request) (c
 	if contentType == "application/json" {
 		var creds credentials
 		if err := json.NewDecoder(r.Body).Decode(&creds); err != nil {
-			return credentials{}, fmt.Errorf("failed to parse request body: %w", err)
+			return credentials{}, fmt.Errorf("failed to parse request body: %w", hideValue(err))
 		}
 		return creds, nil
 	}
 
 	// POST with form
 	if err := r.ParseForm(); err != nil {
-		return credentials{}, fmt.Errorf("failed to parse request: %w", err)
+		return credentials{}, fmt.Errorf("failed to parse request: %w", hideValue(err))
 	}
 
 	return credentials{
@@ -191,6 +204,23 @@ func (p DirectHandler) getCredentials(w http.ResponseWriter, r *http.Request) (c
 		Password: r.Form.Get("passwd"),
 		Audience: r.Form.Get("aud"),
 	}, nil
+}
+
+// hideValue replaces the errors that can quote a part of the parsed value, as it may be the password
+func hideValue(err error) error {
+	var escapeErr url.EscapeError
+	var syntaxErr *json.SyntaxError
+	var typeErr *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &escapeErr):
+		return errors.New("invalid URL escape")
+	case errors.As(err, &syntaxErr):
+		return fmt.Errorf("invalid JSON at offset %d", syntaxErr.Offset)
+	case errors.As(err, &typeErr):
+		return fmt.Errorf("wrong type of JSON value for %q", typeErr.Field)
+	default:
+		return err
+	}
 }
 
 // AuthHandler doesn't do anything for direct login as it has no callbacks

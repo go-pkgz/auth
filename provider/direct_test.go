@@ -290,32 +290,64 @@ func TestDirect_LoginHandlerFailed(t *testing.T) {
 	}
 }
 
-func TestDirect_LoginHandlerRedactsQueryPasswordInLogs(t *testing.T) {
-	logBuf := strings.Builder{}
-	d := DirectHandler{
-		ProviderName: "test",
-		CredChecker:  &mockCredsChecker{ok: false},
-		TokenService: token.NewService(token.Opts{
-			SecretReader:   token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-			TokenDuration:  time.Hour,
-			CookieDuration: time.Hour * 24 * 31,
-		}),
-		Issuer: "iss-test",
-		L: logger.Func(func(format string, args ...any) {
-			fmt.Fprintf(&logBuf, format, args...)
-		}),
+func TestDirect_LoginHandlerKeepsPasswordOutOfLogs(t *testing.T) {
+	const form, jsonBody = "application/x-www-form-urlencoded", "application/json"
+	tests := []struct {
+		name, method, query, contentType, body string
+		status                                 int
+		log                                    []string
+	}{
+		{name: "query", method: "GET", query: "user=myuser&passwd=secret-password&aud=xyz123", status: http.StatusForbidden,
+			log: []string{"user=myuser", "passwd=<redacted>", "aud=xyz123"}},
+		{name: "query with a wrong escape in the password", method: "GET", query: "user=myuser&passwd=100%secret-password&aud=xyz123",
+			status: http.StatusForbidden, log: []string{"user=myuser", "aud=xyz123"}},
+		{name: "query with a semicolon", method: "GET", query: "aud=xyz123&user=myuser;passwd=secret-password",
+			status: http.StatusForbidden, log: []string{"aud=xyz123"}},
+		{name: "query with an ampersand in the password", method: "GET", query: "user=myuser&passwd=100&secret-password&aud=xyz123",
+			status: http.StatusForbidden, log: []string{"user=myuser", "passwd=<redacted>", "aud=xyz123"}},
+		{name: "query with an escaped equals sign", method: "GET", query: "user=myuser&passwd%3Dsecret-password",
+			status: http.StatusForbidden, log: []string{"user=myuser"}},
+		{name: "escaped name of the parameter", method: "GET", query: "user=myuser&p%61sswd=secret-password",
+			status: http.StatusForbidden, log: []string{"user=myuser", "passwd=<redacted>"}},
+		{name: "one valid password of two", method: "GET", query: "passwd=1&passwd=100%secret-password", status: http.StatusForbidden,
+			log: []string{"passwd=<redacted>"}},
+		{name: "query of a form", method: "POST", query: "session=1&passwd=100%secret-password", contentType: form, body: "user=myuser",
+			status: http.StatusBadRequest, log: []string{"session=1", "failed to parse request: invalid URL escape - "}},
+		{name: "form with a wrong escape", method: "POST", query: "session=1", contentType: form,
+			body: "user=myuser&passwd=100%secret-password", status: http.StatusBadRequest,
+			log: []string{"session=1", "failed to parse request: invalid URL escape - "}},
+		{name: "form with a semicolon", method: "POST", contentType: form, body: "user=myuser;passwd=secret-password",
+			status: http.StatusBadRequest, log: []string{"failed to parse request: invalid semicolon separator in query"}},
+		{name: "json with a wrong escape", method: "POST", contentType: jsonBody, body: `{"user":"myuser","passwd":"100\u1secret"}`,
+			status: http.StatusBadRequest, log: []string{"failed to parse request body: invalid JSON at offset "}},
+		{name: "json with a number", method: "POST", contentType: jsonBody, body: `{"user":"myuser","passwd":97531864}`,
+			status: http.StatusBadRequest, log: []string{`failed to parse request body: wrong type of JSON value for "passwd"`}},
+		{name: "json that is cut", method: "POST", contentType: jsonBody, body: `{"user":"myuser","passwd":"secret-pass`,
+			status: http.StatusBadRequest, log: []string{"failed to parse request body: unexpected EOF"}},
 	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			logBuf := strings.Builder{}
+			d := DirectHandler{
+				ProviderName: "test",
+				CredChecker:  &mockCredsChecker{ok: false},
+				L:            logger.Func(func(format string, args ...any) { fmt.Fprintf(&logBuf, format, args...) }),
+			}
+			req := httptest.NewRequest(tt.method, "/login?"+tt.query, strings.NewReader(tt.body))
+			req.Header.Set("Content-Type", tt.contentType)
+			rr := httptest.NewRecorder()
+			d.LoginHandler(rr, req)
 
-	rr := httptest.NewRecorder()
-	req, err := http.NewRequest("GET", "/login?user=myuser&passwd=secret-password&aud=xyz123", http.NoBody)
-	require.NoError(t, err)
-
-	d.LoginHandler(rr, req)
-
-	assert.Equal(t, http.StatusForbidden, rr.Code)
-	assert.Equal(t, "secret-password", req.URL.Query().Get("passwd"), "original request must not be mutated")
-	assert.NotContains(t, logBuf.String(), "secret-password")
-	assert.Contains(t, logBuf.String(), "passwd=<redacted>")
+			assert.Equal(t, tt.status, rr.Code)
+			assert.Equal(t, tt.query, req.URL.RawQuery, "original request must not be mutated")
+			for _, part := range []string{"secret", "%se", "u1se", "9753"} {
+				assert.NotContains(t, logBuf.String(), part, "a part of the password")
+			}
+			for _, s := range tt.log {
+				assert.Contains(t, logBuf.String(), s)
+			}
+		})
+	}
 }
 
 func TestDirect_Logout(t *testing.T) {
