@@ -136,6 +136,7 @@ func (p Oauth2Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 // AuthHandler fills user info and redirects to "from" url. This is callback url redirected locally by browser
 // GET /callback
 func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
+	logReq := withoutQuery(r)
 	oauthClaims, ok := p.loadHandshake(w, r, p.name)
 	if !ok {
 		return
@@ -143,7 +144,7 @@ func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 
 	retrievedState := oauthClaims.Handshake.State
 	if retrievedState == "" || retrievedState != r.URL.Query().Get("state") {
-		rest.SendErrorJSON(w, r, p.L, http.StatusForbidden, nil, "unexpected state")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusForbidden, nil, "unexpected state")
 		return
 	}
 
@@ -158,7 +159,7 @@ func (p Oauth2Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	// on stops calling the provider
 	tok, err := p.conf.Exchange(r.Context(), r.URL.Query().Get("code"), exchangeOpts...)
 	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "exchange failed")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "exchange failed")
 		return
 	}
 

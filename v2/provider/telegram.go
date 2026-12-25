@@ -368,6 +368,13 @@ func (th *TelegramHandler) checkToken(token string) (*authtoken.User, error) {
 	return authRequest.user, nil
 }
 
+// Logf logs with the handler's logger, a handler built without one logs nothing
+func (th *TelegramHandler) Logf(format string, args ...any) {
+	if th.L != nil {
+		th.L.Logf(format, args...)
+	}
+}
+
 // Name of the provider
 func (th *TelegramHandler) Name() string { return th.ProviderName }
 

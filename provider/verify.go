@@ -226,6 +226,9 @@ func (e VerifyHandler) Name() string { return e.ProviderName }
 // a new confirmation email rather than retry the same link. This trade-off
 // keeps the replay check atomic with the security boundary.
 func (e VerifyHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
+	if e.L == nil { // a handler built without AddVerifProvider may have none
+		e.L = logger.NoOp
+	}
 
 	// GET /login?site=site&user=name&address=someone@example.com
 	tkn := r.URL.Query().Get("token")
