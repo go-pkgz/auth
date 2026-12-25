@@ -257,17 +257,16 @@ func TestJWT_SetWithDomain(t *testing.T) {
 
 }
 
-// Secure and SameSite are read from the service config in four places, the two cookies Set writes
-// and the two Reset writes, and every other test in this file runs with SecureCookies false and the
-// zero SameSite, which emits no attribute at all. Any of the four could stop passing them through
-// and the rest of the suite would still pass. HttpOnly is asserted on the Set pair because the two
-// differ deliberately: the token is hidden from JS, while the XSRF value has to be readable for the
-// caller to echo it back in a header.
+// Most tests in this file run with SecureCookies false and the zero SameSite, which emits no attribute at
+// all, and none looks at the domain of an expiry. So here all three are set, and checked on the pair Set writes
+// and on the pair Reset writes, or the service could stop passing them through unnoticed. HttpOnly is asserted
+// on the Set pair because the two differ deliberately: the token is hidden from JS, while the XSRF value has to
+// be readable for the caller to echo it back in a header.
 func TestJWT_CookieAttributesFromOpts(t *testing.T) {
 	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), SecureCookies: true,
 		SameSite: http.SameSiteNoneMode, TokenDuration: time.Hour, CookieDuration: days31,
 		Issuer: "remark42", JWTCookieName: jwtCustomCookieName, XSRFCookieName: xsrfCustomCookieName,
-		DisableIAT: true})
+		JWTCookieDomain: "example.com", DisableIAT: true})
 
 	checkPair := func(t *testing.T, cookies []*http.Cookie) {
 		require.Len(t, cookies, 2)
@@ -276,6 +275,7 @@ func TestJWT_CookieAttributesFromOpts(t *testing.T) {
 		for _, c := range cookies {
 			assert.True(t, c.Secure, "%s lost Secure", c.Name)
 			assert.Equal(t, http.SameSiteNoneMode, c.SameSite, "%s lost SameSite", c.Name)
+			assert.Equal(t, "example.com", c.Domain, "%s lost Domain", c.Name)
 		}
 	}
 
