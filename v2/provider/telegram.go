@@ -61,10 +61,7 @@ type TelegramHandler struct {
 		sync.Mutex
 		username string
 	}
-	requests struct {
-		sync.RWMutex
-		data map[string]tgAuthRequest
-	}
+	requests tgAuthRequests
 }
 
 type tgAuthRequest struct {
@@ -73,6 +70,88 @@ type tgAuthRequest struct {
 	user      *authtoken.User
 	code      string // sent to the user by the bot, empty without RequireCode
 	wrong     int    // number of wrong codes received
+}
+
+// tgAuthRequests keeps the login requests by token. It takes none until something reads the bot's updates
+type tgAuthRequests struct {
+	sync.RWMutex
+	data map[string]tgAuthRequest // nil until Run or ProcessUpdate was called
+}
+
+func (r *tgAuthRequests) get(token string) (req tgAuthRequest, ok bool) {
+	r.RLock()
+	defer r.RUnlock()
+	req, ok = r.data[token]
+	return req, ok
+}
+
+// set stores the request and reports false when nothing reads the bot's updates to confirm it
+func (r *tgAuthRequests) set(token string, req tgAuthRequest) bool {
+	r.Lock()
+	defer r.Unlock()
+	if r.data == nil {
+		return false
+	}
+	r.data[token] = req
+	return true
+}
+
+// confirm marks a waiting request as confirmed by the user and returns the code the site has to send for it.
+// It reports false for a request that is gone: a user who sent the message twice may have logged in while the
+// picture was fetched for the second one, and a request put back then would let the same token log in again.
+// With a code, an expired request counts as gone too.
+func (r *tgAuthRequests) confirm(token string, user *authtoken.User, code string) (validCode string, ok bool) {
+	r.Lock()
+	defer r.Unlock()
+	req, ok := r.data[token]
+	if !ok || (code != "" && time.Now().After(req.expires)) {
+		return code, false
+	}
+	if req.code != "" && req.user.ID == user.ID {
+		code = req.code // the second message must not make the code from the first one invalid
+	}
+	req.confirmed, req.user, req.code = true, user, code
+	r.data[token] = req
+	return code, true
+}
+
+// matchCode compares the code with the one of the request, and removes the request after maxWrongCodes wrong ones
+func (r *tgAuthRequests) matchCode(token, code string) (match, found bool) {
+	r.Lock()
+	defer r.Unlock()
+	req, found := r.data[token]
+	if !found {
+		return false, false
+	}
+	if req.code != "" && subtle.ConstantTimeCompare([]byte(code), []byte(req.code)) == 1 {
+		return true, true
+	}
+	req.wrong++
+	r.data[token] = req
+	if req.wrong >= maxWrongCodes {
+		delete(r.data, token)
+	}
+	return false, true
+}
+
+// take removes the request and returns it, so of simultaneous calls only one gets it
+func (r *tgAuthRequests) take(token string) (req tgAuthRequest, ok bool) {
+	r.Lock()
+	defer r.Unlock()
+	req, ok = r.data[token]
+	delete(r.data, token)
+	return req, ok
+}
+
+func (r *tgAuthRequests) removeExpired() {
+	now := time.Now()
+	r.Lock()
+	defer r.Unlock()
+	for token, req := range r.data {
+		if now.After(req.expires) {
+			delete(r.data, token)
+		}
+	}
 }
 
 // TelegramAPI is used for interacting with telegram API
@@ -122,14 +201,7 @@ func (th *TelegramHandler) Run(ctx context.Context) error {
 			}
 			th.processUpdates(ctx, updates)
 		case <-cleanupTicker.C:
-			now := time.Now()
-			th.requests.Lock()
-			for key, req := range th.requests.data {
-				if now.After(req.expires) {
-					delete(th.requests.data, key)
-				}
-			}
-			th.requests.Unlock()
+			th.requests.removeExpired()
 		}
 	}
 }
@@ -140,18 +212,9 @@ func (th *TelegramHandler) ProcessUpdate(ctx context.Context, textUpdate string)
 	if th.run.Load() != 0 {
 		return fmt.Errorf("Run goroutine should not be used with ProcessUpdate")
 	}
-	defer func() {
-		// as Run goroutine is not running, clean up old requests on each update
-		// even if we hit json decode error
-		now := time.Now()
-		th.requests.Lock()
-		for key, req := range th.requests.data {
-			if now.After(req.expires) {
-				delete(th.requests.data, key)
-			}
-		}
-		th.requests.Unlock()
-	}()
+	// as Run goroutine is not running, clean up old requests on each update
+	// even if we hit json decode error
+	defer th.requests.removeExpired()
 	// initialize requests.data as usually it's initialized in Run
 	th.requests.Lock()
 	if th.requests.data == nil {
@@ -183,9 +246,7 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *wideUpda
 			continue
 		}
 
-		th.requests.RLock()
-		authRequest, ok := th.requests.data[token]
-		th.requests.RUnlock()
+		authRequest, ok := th.requests.get(token)
 		// an expired request stays in the map until the next cleanup, and the site's check refuses it
 		if !ok || time.Now().After(authRequest.expires) {
 			err := th.send(ctx, update.Message.Chat.ID, th.ErrorMsg)
@@ -228,22 +289,7 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *wideUpda
 			}
 		}
 
-		// a user who sent the message twice may have logged in while the picture was fetched for the second one,
-		// and a request put back then would let the same token log in again
-		th.requests.Lock()
-		authRequest, ok = th.requests.data[token]
-		if th.RequireCode && time.Now().After(authRequest.expires) {
-			ok = false
-		}
-		if ok {
-			if authRequest.code != "" && authRequest.user.ID == user.ID {
-				code = authRequest.code // the second message must not make the code from the first one invalid
-			}
-			authRequest.confirmed, authRequest.user, authRequest.code = true, user, code
-			th.requests.data[token] = authRequest
-		}
-		th.requests.Unlock()
-
+		code, ok = th.requests.confirm(token, user, code)
 		if th.RequireCode {
 			msg = strings.TrimSpace(msg + "\n" + code)
 			if !ok { // the request ended meanwhile, a code for it is of no use
@@ -321,15 +367,9 @@ func (th *TelegramHandler) avatar(ctx context.Context, userID int64) (string, er
 
 // addToken adds token
 func (th *TelegramHandler) addToken(token string, expires time.Time) error {
-	th.requests.Lock()
-	if th.requests.data == nil {
-		th.requests.Unlock()
+	if !th.requests.set(token, tgAuthRequest{expires: expires}) {
 		return fmt.Errorf("run goroutine is not running")
 	}
-	th.requests.data[token] = tgAuthRequest{
-		expires: expires,
-	}
-	th.requests.Unlock()
 	return nil
 }
 
@@ -346,21 +386,14 @@ func (th *TelegramHandler) checkCode(token, code string) (status int, err error)
 		return http.StatusForbidden, errors.New("code is required")
 	}
 
-	th.requests.Lock()
-	defer th.requests.Unlock()
-	authRequest, ok := th.requests.data[token]
-	if !ok {
+	match, found := th.requests.matchCode(token, code)
+	if !found {
 		return http.StatusNotFound, errors.New("request is not found")
 	}
-	if authRequest.code != "" && subtle.ConstantTimeCompare([]byte(code), []byte(authRequest.code)) == 1 {
-		return http.StatusOK, nil
+	if !match {
+		return http.StatusForbidden, errors.New("wrong code")
 	}
-	authRequest.wrong++
-	th.requests.data[token] = authRequest
-	if authRequest.wrong >= maxWrongCodes {
-		delete(th.requests.data, token)
-	}
-	return http.StatusForbidden, errors.New("wrong code")
+	return http.StatusOK, nil
 }
 
 // randCode makes a code of six digits
@@ -375,18 +408,13 @@ func randCode() (string, error) {
 // checkToken returns the confirmed user for a known token, or an error if the
 // request is missing, expired, or has not been verified yet.
 func (th *TelegramHandler) checkToken(token string) (*authtoken.User, error) {
-	th.requests.RLock()
-	authRequest, ok := th.requests.data[token]
-	th.requests.RUnlock()
-
+	authRequest, ok := th.requests.get(token)
 	if !ok {
 		return nil, fmt.Errorf("request is not found")
 	}
 
 	if time.Now().After(authRequest.expires) {
-		th.requests.Lock()
-		delete(th.requests.data, token)
-		th.requests.Unlock()
+		th.requests.take(token)
 		return nil, fmt.Errorf("request expired")
 	}
 
@@ -489,10 +517,7 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// remove the request before the sign-in and not after it, so only one of simultaneous calls gets it
-	th.requests.Lock()
-	authRequest, ok := th.requests.data[queryToken]
-	delete(th.requests.data, queryToken)
-	th.requests.Unlock()
+	authRequest, ok := th.requests.take(queryToken)
 	if !ok {
 		err := errors.New("request is not found")
 		rest.SendErrorJSON(w, r, nil, http.StatusNotFound, err, err.Error())
@@ -500,10 +525,7 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 	}
 
 	if _, err := th.TokenService.Set(w, claims); err != nil {
-		// put the request back, the browser can try again
-		th.requests.Lock()
-		th.requests.data[queryToken] = authRequest
-		th.requests.Unlock()
+		th.requests.set(queryToken, authRequest) // the browser can try again
 		rest.SendErrorJSON(w, withoutQuery(r), th.L, http.StatusInternalServerError, err, "failed to set token")
 		return
 	}
