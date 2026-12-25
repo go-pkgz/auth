@@ -53,8 +53,9 @@ type TokenService interface {
 
 // BasicAuthFunc type is an adapter to allow the use of ordinary functions as BasicAuth.
 // The second return parameter `User` need for add user claims into context of request.
-// Its Attributes map is not copied, so all requests of a stored user share one. AdminOnly and RBAC call the function
-// again for the same request: if it returns a copy of the map, they don't see what UpdateUser changed before them.
+// The middleware uses its Attributes map directly, and a map shared by requests can crash the process if one of them
+// writes to it, so give each call its own copy. AdminOnly and RBAC call the function again and use the user it returns,
+// so a role or a copied attribute changed by UpdateUser before them is lost: put such changes in the function itself.
 type BasicAuthFunc func(user, passwd string) (ok bool, userInfo token.User, err error)
 
 // adminUser sets claims for an optional basic auth
