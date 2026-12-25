@@ -78,12 +78,12 @@ func (u *User) IsAdmin() bool {
 	return u.BoolAttr(adminAttr)
 }
 
-// SetPaidSub is a shortcut to set "paidSubscriberAttr" attribute
+// SetPaidSub is a shortcut to set "is_paid_sub" attribute
 func (u *User) SetPaidSub(val bool) {
 	u.SetBoolAttr(paidSubscriberAttr, val)
 }
 
-// IsPaidSub is a shortcut to get "paidSubscriberAttr" attribute
+// IsPaidSub is a shortcut to get "is_paid_sub" attribute
 func (u *User) IsPaidSub() bool {
 	return u.BoolAttr(paidSubscriberAttr)
 }

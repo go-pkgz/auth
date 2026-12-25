@@ -102,7 +102,7 @@ const validEmailRegex = /[^@]+@[^\.]+\..+/;
 
 function getEmailInvalidReason(email) {
   if (!validEmailRegex.test(email)) {
-    return "Email should match /^[a-zA-Z][\\w ]+$/ regex";
+    return "Email should match /[^@]+@[^\\.]+\\..+/ regex";
   }
   return null;
 }

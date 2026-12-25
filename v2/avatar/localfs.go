@@ -26,7 +26,7 @@ func NewLocalFS(storePath string) *LocalFS {
 }
 
 // Put avatar for userID to file and return avatar's file name (base), like 12345678.image
-// userID can be avatarID as well, in this case encoding just strip .image prefix
+// userID can be avatarID as well, in this case encoding just strips .image suffix
 func (fs *LocalFS) Put(userID string, reader io.Reader) (avatar string, err error) {
 	if reader == nil {
 		return "", fmt.Errorf("empty reader")
@@ -68,7 +68,7 @@ func (fs *LocalFS) Get(avatar string) (reader io.ReadCloser, size int, err error
 	return fh, size, nil
 }
 
-// ID returns a fingerprint of the avatar content.
+// ID returns a fingerprint of the avatar's file name and modification time, in seconds. For a missing file, of the name only.
 func (fs *LocalFS) ID(avatar string) (id string) {
 	location := fs.location(strings.TrimSuffix(avatar, imgSfx))
 	avFile := path.Join(location, avatar)

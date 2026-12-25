@@ -75,9 +75,9 @@ type VerifConfirmationStore interface {
 	//
 	// Adapter authors: do NOT embed key (or any caller-supplied data) in
 	// returned errors. The handler logs err on the fail-closed branch, and
-	// although key is the SHA-256 of the raw token rather than the token
-	// itself, it still uniquely identifies the live, unredeemed JWT in
-	// log destinations. Wrap the underlying backend error with a generic
+	// although key is only a SHA-256 of the signed part of the token, it
+	// still uniquely identifies the live, unredeemed JWT in log
+	// destinations. Wrap the underlying backend error with a generic
 	// description (e.g. "redis SET failed: %w") instead.
 	MarkUsed(key string, ttl time.Duration) (alreadyUsed bool, err error)
 }
@@ -111,10 +111,9 @@ type inMemoryVerifStore struct {
 
 // inMemoryVerifStoreSweepEvery is the in-memory store's amortization cadence.
 // Walking the whole map on every redemption is O(n) under a single mutex,
-// which serializes the hot path. Sweeping every N inserts keeps the map size
-// bounded by ~N + (concurrent redemptions during the gap) without holding
-// the lock through a full walk on most calls. Declared as a var rather than
-// a const so tests can lower it to exercise the sweep branch.
+// which serializes the hot path. Sweeping every N inserts removes all
+// entries expired by then, without holding the lock through a full walk on
+// most calls. Declared as a var rather than a const so tests can lower it to exercise the sweep branch.
 var inMemoryVerifStoreSweepEvery = 256
 
 func (s *inMemoryVerifStore) MarkUsed(key string, ttl time.Duration) (bool, error) {
@@ -381,7 +380,7 @@ func (e VerifyHandler) checkConfirmation(claims token.Claims) error {
 func (e VerifyHandler) markUsed(confirmation string, claims token.Claims) (alreadyUsed bool, err error) {
 	// a typed-nil VerifConfirmationStoreFunc is a non-nil interface wrapping a nil func, which
 	// would panic at MarkUsed. Treat it as no store configured. Mirrors
-	// the AllowedHostsFunc nil-guard in token/jwt.go.
+	// the AllowedHostsFunc nil-guard in redirect.go.
 	if fn, ok := e.ConfirmationStore.(VerifConfirmationStoreFunc); e.ConfirmationStore == nil || ok && fn == nil {
 		return false, nil
 	}
@@ -441,7 +440,7 @@ func (e VerifyHandler) sendConfirmation(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// a token for a link differs from the first only by its mark, which is enough for it to be
-	// redeemed apart, since the confirmation store keys on the whole token
+	// redeemed apart, since the confirmation store keys on the signed part of the token, which holds the mark
 	linkClaims := claims
 	linkHandshake := *claims.Handshake
 	linkHandshake.State = VerifLinkTokenState

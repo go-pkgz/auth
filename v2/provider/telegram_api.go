@@ -125,11 +125,10 @@ func NewTelegramAPIWithBaseURL(token string, client *http.Client, baseURL string
 		return nil, err
 	}
 
-	// rebuild from what was validated, so the string checked is the string used. Parsing accepts
-	// shapes the checks below see as empty while fmt.Sprintf does not: a trailing "?" sets
-	// ForceQuery with RawQuery empty, and would push the whole "/bot<token>/method" into the query
-	// string, which is the part logs and referrers capture most eagerly. A trailing "#" is the
-	// mirror image and would bury every request in a fragment that is never sent
+	// rebuild from what was validated, so the string checked is the string used. A trailing
+	// "?" or "#" is refused by the checks: it would move the whole "/bot<token>/method" into the query
+	// string, which is the part logs and referrers capture most eagerly, or into a fragment that is
+	// never sent
 	u.ForceQuery = false
 	u.Path = strings.TrimRight(u.Path, "/")
 

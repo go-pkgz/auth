@@ -516,14 +516,11 @@ func TestAvatar_resize(t *testing.T) {
 		assert.Equal(t, c.hr, bounds.Dy(), "file %s", c.file)
 
 		// dimensions alone do not prove the scale ran: a resize that dropped its Scale call still
-		// encodes a correctly sized, entirely transparent PNG. This is the only place that opens
-		// the pixels, so it is the only thing standing between that regression and a green suite
+		// encodes a correctly sized, entirely transparent PNG
 		assert.False(t, uniformImage(imgRz), "file %s resized to a uniform image, the scale did not run", c.file)
 	}
 }
 
-// uniformImage reports whether every pixel matches the first one, which is what a resize that
-// produced an empty canvas rather than a scaled picture looks like
 func TestGenerateAvatar_DiffersPerUser(t *testing.T) {
 	// the geometry assertions elsewhere accept a generator that ignores its user argument: a single
 	// fixed image decodes, is png, is 300x300 and is not uniform for every caller. The byte counts
@@ -564,6 +561,8 @@ func TestGenerateAvatar_DiffersPerUser(t *testing.T) {
 	}
 }
 
+// uniformImage reports whether every pixel matches the first one, which is what a resize that
+// produced an empty canvas rather than a scaled picture looks like
 func uniformImage(img image.Image) bool {
 	b := img.Bounds()
 	first := img.At(b.Min.X, b.Min.Y)

@@ -74,12 +74,12 @@ type AppleConfig struct {
 	ClientID     string // the identifier Services ID for your app created in Apple developer account.
 	TeamID       string // developer Team ID (10 characters), required for create JWT. It available, after signed in at developer account, by link: https://developer.apple.com/account/#/membership
 	KeyID        string // private key ID  assigned to private key obtain in Apple developer account
-	ResponseMode string // method of receiving data in callback. Only "form_post", the default, is accepted: the provider requests the name scope, which Apple allows with form_post only (https://developer.apple.com/documentation/sign_in_with_apple/request_an_authorization_to_the_sign_in_with_apple_server?changes=_1_2#4066168)
+	ResponseMode string // method of receiving data in callback. Only "form_post", the default, is accepted: the provider requests the name scope, which Apple allows with form_post only (https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server%2E)
 
 	scopes       []string         // for this package allow only username scope and UID in token claims. Apple service API provide only "email" and "name" scope values (https://developer.apple.com/documentation/sign_in_with_apple/clientconfigi/3230955-scope)
-	privateKey   any              // private key from Apple obtained in developer account (the keys section). Required for create the Client Secret (https://developer.apple.com/documentation/sign_in_with_apple/generate_and_validate_tokens#3262048)
+	privateKey   any              // private key from Apple obtained in developer account (the keys section). Required for create the Client Secret (https://developer.apple.com/documentation/accountorganizationaldatasharing/creating-a-client-secret)
 	publicKey    crypto.PublicKey // need for validate sign of token
-	clientSecret string           // is the JWT client secret will create after first call and then used until expired
+	clientSecret string           // the JWT client secret, created by NewApple; once it has expired, each login creates its own
 	jwkURL       string           // URL for fetch JWK Apple keys, need redefine for tests
 }
 
@@ -92,7 +92,7 @@ type AppleHandler struct {
 	// infoURL  string not implemented at Apple side
 	endpoint oauth2.Endpoint
 
-	mapUser  func(jwt.MapClaims) token.User // map info from InfoURL to User
+	mapUser  func(jwt.MapClaims) token.User // map id_token claims to User
 	conf     AppleConfig                    // main config for Apple auth provider
 	jwkCache *appleJWKCache                 // shared cache of Apple public keys
 
@@ -363,7 +363,7 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 func (ah AppleHandler) LogoutHandler(w http.ResponseWriter, r *http.Request) { ah.logout(w, r) }
 
 // exchange sends the validation token request and gets access token and user claims
-// (e.g. https://developer.apple.com/documentation/sign_in_with_apple/generate_and_validate_tokens)
+// (e.g. https://developer.apple.com/documentation/signinwithapplerestapi/generate-and-validate-tokens)
 func (ah *AppleHandler) exchange(ctx context.Context, code, redirectURI string, result *appleVerificationResponse) error {
 
 	// check client_secret for valid and recreate new (client_secret JWT) if required
@@ -417,7 +417,7 @@ func (ah *AppleHandler) exchange(ctx context.Context, code, redirectURI string, 
 }
 
 // createClientSecret use for create the JWT client secret required to make requests to the Apple validation server.
-// for more details go to link: https://developer.apple.com/documentation/sign_in_with_apple/generate_and_validate_tokens#3262048
+// for more details go to link: https://developer.apple.com/documentation/accountorganizationaldatasharing/creating-a-client-secret
 func (ah *AppleHandler) createClientSecret() (string, error) {
 
 	if ah.conf.privateKey == nil {

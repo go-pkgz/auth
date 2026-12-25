@@ -156,8 +156,6 @@ func TestGridFS_List(t *testing.T) {
 	assert.Equal(t, "some picture bin data 3", string(data))
 }
 
-// TestGridFS_ClosedStore covers the error paths of a store whose client is gone: the
-// lookups have to report the failure instead of pretending the avatar is missing.
 // TestGridFS_PutConcurrent proves overlapping Put calls for the same user leave the avatar
 // readable. Each call deletes only the revisions older than its own upload, so neither can
 // remove what the other just wrote.
@@ -222,6 +220,8 @@ func TestGridFS_RemoveOlderRevisions(t *testing.T) {
 	assert.Equal(t, []primitive.ObjectID{ids[2], ids[1]}, left, "only the revision older than the kept one removed")
 }
 
+// TestGridFS_ClosedStore covers the error paths of a store whose client is gone: the
+// lookups have to report the failure instead of pretending the avatar is missing.
 func TestGridFS_ClosedStore(t *testing.T) {
 	if _, ok := os.LookupEnv("ENABLE_MONGO_TESTS"); !ok {
 		t.Skip("ENABLE_MONGO_TESTS env variable is not set")

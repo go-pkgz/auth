@@ -30,7 +30,7 @@ import (
 const sniffLen = 512
 
 // maxAvatarFetchSize caps the byte length of any avatar accepted by load,
-// PutContent, or resize — i.e. the upper bound on bytes that ever reach Store.Put.
+// PutContent, or resize. A resized avatar is encoded again as PNG and can be larger.
 const maxAvatarFetchSize = 10 << 20
 
 // maxAvatarPixels caps cfg.Width*cfg.Height (from image.DecodeConfig) before any
@@ -52,7 +52,8 @@ const minIdenticonSize = 5
 const maxIdenticonSize = 4096
 
 // Proxy provides http handler for avatars from avatar.Store
-// On user login token will call Put and it will retrieve and save picture locally.
+// On user login the provider calls Put, which retrieves the picture and saves it locally, or PutContent
+// if it has already downloaded the picture, as Telegram does.
 type Proxy struct {
 	logger.L
 	Store       Store
