@@ -18,7 +18,7 @@
 - root module `github.com/go-pkgz/auth` is the v1 API; `v2/` is a separate Go module `github.com/go-pkgz/auth/v2` with mirrored packages.
 - `_example/` is a separate example module that replaces `github.com/go-pkgz/auth/v2 => ../v2`; v2 CI builds it before testing `v2/`.
 - `auth.go` wires the public `Service`, providers, middleware, token service, avatar proxy, and security headers.
-- `provider/` contains OAuth1/OAuth2, Apple, direct, verify, Telegram, dev, and custom-provider flows; the steps the OAuth1, OAuth2 and Apple logins share are in `login.go`; most provider changes need the same change under `v2/provider/`.
+- `provider/` contains OAuth1/OAuth2, Apple, direct, verify, Telegram, dev, and custom-provider flows; the steps the OAuth1, OAuth2 and Apple logins share are in `login.go`, the client of the Telegram API is in `telegram_api.go`; most provider changes need the same change under `v2/provider/`.
 - `token/` wraps JWT/cookie/XSRF behavior; v1 uses `github.com/golang-jwt/jwt` v3 claims, v2 uses `github.com/golang-jwt/jwt/v5` registered claims.
 - `avatar/` owns avatar proxying/storage and has filesystem, bbolt, GridFS, and no-op stores.
 - `middleware/` owns auth, trace, admin-only, RBAC, basic auth, validator, token refresh, and request user context.
