@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"image"
+	"image/jpeg"
 	"io"
 	"log"
 	"math"
@@ -632,6 +633,67 @@ func makeBombPNG(width, height uint32) []byte {
 	crcInput := append([]byte("IHDR"), ihdr...)
 	_ = binary.Write(&buf, binary.BigEndian, crc32.ChecksumIEEE(crcInput))
 	return buf.Bytes()
+}
+
+// makeProgressiveJPEG returns a gray 16x16 jpeg with scans that add nothing: one end-of-band run covers all the blocks
+func makeProgressiveJPEG(scans int) []byte {
+	var buf bytes.Buffer
+	segment := func(marker byte, data ...byte) {
+		buf.Write([]byte{0xff, marker, byte((len(data) + 2) >> 8), byte(len(data) + 2)})
+		buf.Write(data)
+	}
+	buf.Write([]byte{0xff, 0xd8})
+	segment(0xdb, append([]byte{0}, bytes.Repeat([]byte{1}, 64)...)...)
+	segment(0xc2, 8, 0, 16, 0, 16, 1, 1, 0x11, 0)
+	segment(0xc4, append(append([]byte{0x10, 1}, make([]byte, 15)...), 0xe0)...) // bit 0 starts a run, 14 more bits have its length
+	for range scans {
+		segment(0xda, 1, 1, 0, 1, 63, 0x10)
+		buf.Write([]byte{0x7f, 0xff, 0x00})
+	}
+	buf.Write([]byte{0xff, 0xd9})
+	return buf.Bytes()
+}
+
+func TestAvatar_resizeRefusesJPEGWithManyScans(t *testing.T) {
+	p := Proxy{L: logger.Std}
+	assert.NotNil(t, p.resize(makeProgressiveJPEG(32), 8))
+	assert.Nil(t, p.resize(makeProgressiveJPEG(33), 8))
+	assert.NotNil(t, p.resize(makeProgressiveJPEG(33), 16), "saved as it is, without decoding")
+}
+
+func TestJPEGScans(t *testing.T) {
+	var encoded bytes.Buffer
+	img := image.NewGray(image.Rect(0, 0, 16, 16))
+	for i := range img.Pix {
+		img.Pix[i] = byte(i * i * 37)
+	}
+	require.NoError(t, jpeg.Encode(&encoded, img, &jpeg.Options{Quality: 100}))
+	require.Contains(t, encoded.String(), "\xff\x00", "the data has a stuffed byte")
+
+	const soi, sos, eoi = "\xff\xd8", "\xff\xda\x00\x02", "\xff\xd9"
+	tests := []struct {
+		name, data string
+		scans      int
+	}{
+		{name: "standard library encoder", data: encoded.String(), scans: 1},
+		{name: "progressive", data: string(makeProgressiveJPEG(42)), scans: 42},
+		{name: "markers in a comment", data: soi + "\xff\xfe\x00\x08" + "\xff\xda\xff\xda\xff\xd9" + sos + eoi, scans: 1},
+		{name: "scans after the end of the image", data: soi + sos + eoi + sos + sos, scans: 1},
+		{name: "stuffed byte in a scan", data: soi + sos + "\x5a\xff\x00" + sos + eoi, scans: 2},
+		{name: "restart marker in a scan", data: soi + sos + "\x5a\xff\xd0\x34" + sos + eoi, scans: 2},
+		{name: "fill bytes before a marker", data: soi + sos + "\x5a\xff\xff" + sos + eoi, scans: 2},
+		{name: "extraneous bytes between segments", data: soi + "\x01\x02" + sos + eoi, scans: 1},
+		{name: "segment length below two", data: soi + "\xff\xda\x00\x00" + sos + sos + eoi, scans: 1},
+		{name: "segment length past the end", data: soi + "\xff\xda\xff\xff" + sos + eoi, scans: 1},
+		{name: "cut in the segment length", data: soi + "\xff\xda\x00", scans: 1},
+		{name: "start of the image only", data: soi},
+		{name: "empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.scans, jpegScans([]byte(tt.data)))
+		})
+	}
 }
 
 // TestAvatar_resizeAcceptsWebP regression-checks Discord-style WebP avatars. Go's
