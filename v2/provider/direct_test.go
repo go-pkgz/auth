@@ -292,44 +292,48 @@ func TestDirect_LoginHandlerFailed(t *testing.T) {
 
 func TestDirect_LoginHandlerKeepsPasswordOutOfLogs(t *testing.T) {
 	const form, jsonBody = "application/x-www-form-urlencoded", "application/json"
+	const badLogin, badForm = "incorrect user or password - ", "failed to parse request: "
+	const badJSON = "failed to parse request body: "
 	tests := []struct {
 		name, method, query, contentType, body string
 		status                                 int
-		log                                    []string
+		log                                    string
 	}{
-		{name: "query", method: "GET", query: "user=myuser&passwd=secret-password&aud=xyz123", status: http.StatusForbidden,
-			log: []string{"user=myuser", "passwd=<redacted>", "aud=xyz123"}},
+		{name: "query", method: "GET", query: "user=myuser&passwd=secret-password&aud=xyz123", status: http.StatusForbidden, log: badLogin},
 		{name: "query with a wrong escape in the password", method: "GET", query: "user=myuser&passwd=100%secret-password&aud=xyz123",
-			status: http.StatusForbidden, log: []string{"user=myuser", "aud=xyz123"}},
+			status: http.StatusForbidden, log: badLogin},
 		{name: "query with a semicolon", method: "GET", query: "aud=xyz123&user=myuser;passwd=secret-password",
-			status: http.StatusForbidden, log: []string{"aud=xyz123"}},
+			status: http.StatusForbidden, log: badLogin},
 		{name: "query with an ampersand in the password", method: "GET", query: "user=myuser&passwd=100&secret-password&aud=xyz123",
-			status: http.StatusForbidden, log: []string{"user=myuser", "passwd=<redacted>", "aud=xyz123"}},
+			status: http.StatusForbidden, log: badLogin},
+		{name: "query with another parameter in the password", method: "GET", query: "user=myuser&passwd=100&user=secret-password",
+			status: http.StatusForbidden, log: badLogin},
 		{name: "query with an escaped equals sign", method: "GET", query: "user=myuser&passwd%3Dsecret-password",
-			status: http.StatusForbidden, log: []string{"user=myuser"}},
-		{name: "query with an escaped ampersand", method: "GET", query: "aud=xyz123&user=myuser%26passwd%3Dsecret-password",
-			status: http.StatusForbidden, log: []string{"aud=xyz123"}},
-		{name: "query with a second question mark", method: "GET", query: "aud=xyz123&user=myuser?passwd=secret-password",
-			status: http.StatusForbidden, log: []string{"aud=xyz123"}},
+			status: http.StatusForbidden, log: badLogin},
+		{name: "query with an escaped ampersand", method: "GET", query: "user=myuser%26passwd=secret-password",
+			status: http.StatusForbidden, log: badLogin},
+		{name: "query with a second question mark", method: "GET", query: "user=myuser?passwd=secret-password",
+			status: http.StatusForbidden, log: badLogin},
 		{name: "user with passwd in the name", method: "GET", query: "user=passwd-admin&passwd=secret-password",
-			status: http.StatusForbidden, log: []string{"user=passwd-admin", "passwd=<redacted>"}},
+			status: http.StatusForbidden, log: badLogin},
 		{name: "escaped name of the parameter", method: "GET", query: "user=myuser&p%61sswd=secret-password",
-			status: http.StatusForbidden, log: []string{"user=myuser", "passwd=<redacted>"}},
+			status: http.StatusForbidden, log: badLogin},
+		{name: "wrong name of the parameter", method: "GET", query: "user=myuser&password=secret-password",
+			status: http.StatusForbidden, log: badLogin},
 		{name: "one valid password of two", method: "GET", query: "passwd=1&passwd=100%secret-password", status: http.StatusForbidden,
-			log: []string{"passwd=<redacted>"}},
+			log: badLogin},
 		{name: "query of a form", method: "POST", query: "session=1&passwd=100%secret-password", contentType: form, body: "user=myuser",
-			status: http.StatusBadRequest, log: []string{"session=1", "failed to parse request: invalid URL escape - "}},
+			status: http.StatusBadRequest, log: badForm + "invalid URL escape - "},
 		{name: "form with a wrong escape", method: "POST", query: "session=1", contentType: form,
-			body: "user=myuser&passwd=100%secret-password", status: http.StatusBadRequest,
-			log: []string{"session=1", "failed to parse request: invalid URL escape - "}},
-		{name: "form with a semicolon", method: "POST", contentType: form, body: "user=myuser;passwd=secret-password",
-			status: http.StatusBadRequest, log: []string{"failed to parse request: invalid semicolon separator in query"}},
-		{name: "json with a wrong escape", method: "POST", contentType: jsonBody, body: `{"user":"myuser","passwd":"100\u1secret"}`,
-			status: http.StatusBadRequest, log: []string{"failed to parse request body: invalid JSON at offset "}},
-		{name: "json with a number", method: "POST", contentType: jsonBody, body: `{"user":"myuser","passwd":97531864}`,
-			status: http.StatusBadRequest, log: []string{`failed to parse request body: wrong type of JSON value for "passwd"`}},
-		{name: "json that is cut", method: "POST", contentType: jsonBody, body: `{"user":"myuser","passwd":"secret-pass`,
-			status: http.StatusBadRequest, log: []string{"failed to parse request body: unexpected EOF"}},
+			body: "user=myuser&passwd=100%secret-password", status: http.StatusBadRequest, log: badForm + "invalid URL escape - "},
+		{name: "form with a semicolon", method: "POST", query: "session=1", contentType: form,
+			body: "user=myuser;passwd=secret-password", status: http.StatusBadRequest, log: badForm + "invalid semicolon separator in query"},
+		{name: "json with a wrong escape", method: "POST", query: "session=1", contentType: jsonBody,
+			body: `{"user":"myuser","passwd":"100\u1secret"}`, status: http.StatusBadRequest, log: badJSON + "invalid JSON at offset "},
+		{name: "json with a number", method: "POST", query: "session=1", contentType: jsonBody,
+			body: `{"user":"myuser","passwd":97531864}`, status: http.StatusBadRequest, log: badJSON + "json: cannot unmarshal number"},
+		{name: "json that is cut", method: "POST", query: "session=1", contentType: jsonBody,
+			body: `{"user":"myuser","passwd":"secret-pass`, status: http.StatusBadRequest, log: badJSON + "unexpected EOF"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -349,9 +353,8 @@ func TestDirect_LoginHandlerKeepsPasswordOutOfLogs(t *testing.T) {
 			for _, part := range []string{"secret", "%se", "u1se", "9753"} {
 				assert.NotContains(t, logBuf.String(), part, "a part of the password")
 			}
-			for _, s := range tt.log {
-				assert.Contains(t, logBuf.String(), s)
-			}
+			assert.Contains(t, logBuf.String(), tt.log)
+			assert.Contains(t, logBuf.String(), " - /login [caused by ", "the address has no query")
 		})
 	}
 }
