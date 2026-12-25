@@ -277,8 +277,9 @@ func (p *Proxy) Handler(w http.ResponseWriter, r *http.Request) {
 // resize checks body via image.DecodeConfig (format + dimensions only, no raster
 // allocation), then either returns the original bytes verbatim (limit <= 0, or
 // dimensions already within limit) or fully decodes and re-encodes to PNG fitting
-// within limit px on the larger side. Returns nil for non-image input or for
-// dimensions exceeding maxAvatarPixels. Caller must ensure body is within
+// within limit px on the larger side. Returns nil for non-image input, for
+// dimensions exceeding maxAvatarPixels, and for a jpeg that needs resizing and has
+// more than maxJPEGScans scans. Caller must ensure body is within
 // maxAvatarFetchSize; a body over the cap is also refused defensively.
 func (p *Proxy) resize(body []byte, limit int) io.Reader {
 	if len(body) == 0 || int64(len(body)) > maxAvatarFetchSize {
