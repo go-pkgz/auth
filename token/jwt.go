@@ -305,16 +305,13 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 		// legacy cookie runs out its CookieDuration. Expiring it moves the session over on the first
 		// refresh. The expiry goes before the live pair: a browser without CHIPS ignores Partitioned,
 		// so both address the same cookie there and the later header wins
-		j.expireLegacyCookies(w)
+		j.expireCookies(w, false)
 	}
 
-	jwtCookie := http.Cookie{Name: j.JWTCookieName, Value: tokenString, HttpOnly: true, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // Secure and SameSite come from service config
-		MaxAge: cookieExpiration, Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: j.PartitionedCookies}
-	http.SetCookie(w, &jwtCookie)
-
-	xsrfCookie := http.Cookie{Name: j.XSRFCookieName, Value: claims.Id, HttpOnly: false, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // HttpOnly false by design, JS reads it for the X-XSRF-Token header
-		MaxAge: cookieExpiration, Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: j.PartitionedCookies}
-	http.SetCookie(w, &xsrfCookie)
+	for _, c := range j.cookiePair(tokenString, claims.Id, j.PartitionedCookies) {
+		c.MaxAge = cookieExpiration
+		http.SetCookie(w, c)
+	}
 
 	return claims, nil
 }
@@ -428,14 +425,7 @@ func (j *Service) IsExpired(claims Claims) bool {
 
 // Reset token's cookies
 func (j *Service) Reset(w http.ResponseWriter) {
-	// HttpOnly as on the live cookie: a browser rejects an expiry for a __Http- prefixed name without it
-	jwtCookie := http.Cookie{Name: j.JWTCookieName, Value: "", HttpOnly: true, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // Secure and SameSite come from service config
-		MaxAge: -1, Expires: time.Unix(0, 0), Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: j.PartitionedCookies}
-	http.SetCookie(w, &jwtCookie)
-
-	xsrfCookie := http.Cookie{Name: j.XSRFCookieName, Value: "", HttpOnly: false, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // expired removal cookie, carries no value
-		MaxAge: -1, Expires: time.Unix(0, 0), Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: j.PartitionedCookies}
-	http.SetCookie(w, &xsrfCookie)
+	j.expireCookies(w, j.PartitionedCookies)
 
 	if j.PartitionedCookies {
 		// a partitioned expiry does not match an unpartitioned cookie, so any pair written before
@@ -443,24 +433,32 @@ func (j *Service) Reset(w http.ResponseWriter) {
 		// first, and Get can read the legacy one, which is expired but still validly signed, and
 		// the refresh in middleware turns it back into a live session. Clearing both forms is what
 		// actually signs the reader out
-		j.expireLegacyCookies(w)
+		j.expireCookies(w, false)
 	}
 
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 }
 
-// expireLegacyCookies clears the unpartitioned JWT and XSRF cookies a browser may still hold from
-// before PartitionedCookies was turned on. In a blocked third-party context the unpartitioned
-// header is dropped, so it costs nothing there
-func (j *Service) expireLegacyCookies(w http.ResponseWriter) {
-	// HttpOnly as on the live cookie: a browser rejects an expiry for a __Http- prefixed name without it
-	legacyJWT := http.Cookie{Name: j.JWTCookieName, Value: "", HttpOnly: true, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // Secure and SameSite come from service config
-		MaxAge: -1, Expires: time.Unix(0, 0), Secure: j.SecureCookies, SameSite: j.SameSite}
-	http.SetCookie(w, &legacyJWT)
+// expireCookies clears the JWT and XSRF cookies. A browser keeps the partitioned and the unpartitioned cookie
+// of one name apart, so each form takes an expiry of its own. In a blocked third-party context the
+// unpartitioned header is dropped, so it costs nothing there
+func (j *Service) expireCookies(w http.ResponseWriter, partitioned bool) {
+	for _, c := range j.cookiePair("", "", partitioned) {
+		c.MaxAge, c.Expires = -1, time.Unix(0, 0)
+		http.SetCookie(w, c)
+	}
+}
 
-	legacyXSRF := http.Cookie{Name: j.XSRFCookieName, Value: "", HttpOnly: false, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // expired removal cookie, carries no value
-		MaxAge: -1, Expires: time.Unix(0, 0), Secure: j.SecureCookies, SameSite: j.SameSite}
-	http.SetCookie(w, &legacyXSRF)
+// cookiePair returns the JWT cookie and the XSRF cookie with everything but a lifetime. An expiry repeats the
+// attributes of the live cookie, as browsers reject a cookie with SameSite=None and no Secure, and one with a
+// __Http- prefixed name and no HttpOnly
+func (j *Service) cookiePair(tokenString, xsrfID string, partitioned bool) []*http.Cookie {
+	return []*http.Cookie{
+		{Name: j.JWTCookieName, Value: tokenString, HttpOnly: true, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // Secure and SameSite come from service config
+			Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: partitioned},
+		{Name: j.XSRFCookieName, Value: xsrfID, HttpOnly: false, Path: "/", Domain: j.JWTCookieDomain, //nolint:gosec // HttpOnly false by design, JS reads it for the X-XSRF-Token header
+			Secure: j.SecureCookies, SameSite: j.SameSite, Partitioned: partitioned},
+	}
 }
 
 // checkAuds verifies if claims.Audience in the list of allowed by audReader
