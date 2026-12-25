@@ -172,16 +172,29 @@ func (j *Service) token(claims Claims) (string, Claims, error) {
 		return "", Claims{}, fmt.Errorf("aud rejected: no audience provided")
 	}
 
-	secret, err := j.SecretReader.Get(claims.Audience[0]) // get secret via consumer defined SecretReader
+	secret, err := j.secret(claims.Audience[0])
 	if err != nil {
-		return "", Claims{}, fmt.Errorf("can't get secret: %w", err)
+		return "", Claims{}, err
 	}
 
-	tokenString, err := token.SignedString([]byte(secret))
+	tokenString, err := token.SignedString(secret)
 	if err != nil {
 		return "", Claims{}, fmt.Errorf("can't sign token: %w", err)
 	}
 	return tokenString, claims, nil
+}
+
+// secret gets the key for aud from the SecretReader defined by the consumer. Anyone can sign a token with an empty
+// key, so it is an error. A reader can return one for an unset environment variable or for an aud it doesn't know.
+func (j *Service) secret(aud string) ([]byte, error) {
+	secret, err := j.SecretReader.Get(aud)
+	if err != nil {
+		return nil, fmt.Errorf("can't get secret: %w", err)
+	}
+	if secret == "" {
+		return nil, errors.New("can't get secret: it is empty")
+	}
+	return []byte(secret), nil
 }
 
 // Parse token string and verify. Not checking for expiration
@@ -201,16 +214,16 @@ func (j *Service) Parse(tokenString string) (Claims, error) {
 		}
 	}
 
-	secret, err := j.SecretReader.Get(aud)
+	secret, err := j.secret(aud)
 	if err != nil {
-		return Claims{}, fmt.Errorf("can't get secret: %w", err)
+		return Claims{}, err
 	}
 
 	token, err := parser.ParseWithClaims(tokenString, &Claims{}, func(token *jwt.Token) (any, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return []byte(secret), nil
+		return secret, nil
 	})
 	if err != nil {
 		return Claims{}, fmt.Errorf("can't parse token: %w", err)
@@ -551,7 +564,7 @@ func (c Claims) String() string {
 	return string(b)
 }
 
-// Secret defines interface returning secret key for given id (aud)
+// Secret defines interface returning secret key for given id (aud). An empty key is refused.
 type Secret interface {
 	Get(aud string) (string, error) // aud matching is optional. Implementation may decide if supported or ignored
 }
