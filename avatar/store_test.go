@@ -68,7 +68,8 @@ func TestStore_NewStore(t *testing.T) {
 		{"local fs, file: prefix", "file:///tmp/ava_tmp", "localfs, path=/tmp/ava_tmp", nil},
 		{"bolt", "bolt:///tmp/ava_tmp", "boltdb, path=/tmp/ava_tmp", nil},
 		{"valid mongo", "mongodb://127.0.0.1:27017/test?ava_db=db1&ava_coll=coll1", "mongo (grid fs), db=db1, bucket=coll1", nil},
-		{"invalid mongo", "mongodb://127.0.0.1:27018/test?ava_db=db1&ava_coll=coll1", "", fmt.Errorf("failed to connect to mongo server")},
+		{"invalid mongo", "mongodb://127.0.0.1:1/test?ava_db=db1&ava_coll=coll1&serverSelectionTimeoutMS=200", "",
+			fmt.Errorf("failed to connect to mongo server")},
 		{"unknown store", "blah:///tmp/ava_tmp", "", fmt.Errorf(`can't parse store url, unsupported scheme "blah"`)},
 	}
 

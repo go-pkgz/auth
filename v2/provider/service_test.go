@@ -349,29 +349,29 @@ func (n *mockHandler) LogoutHandler(w http.ResponseWriter, _ *http.Request) {
 	_, _ = w.Write([]byte("logout"))
 }
 
-func startServer(t *testing.T, srv *http.Server) {
+// listenLocal takes a port the kernel picks and returns the base URL of the server startServer runs on it.
+// Two servers that redirect to each other need both URLs before either has its handler.
+func listenLocal(t *testing.T) (ln net.Listener, baseURL string) {
 	t.Helper()
-	ln, err := net.Listen("tcp", srv.Addr)
-	require.NoError(t, err, "can't bind test server to %s", srv.Addr)
-	t.Cleanup(func() {
-		_ = srv.Close()
-		_ = ln.Close()
-	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err, "can't bind test server")
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln, "http://" + ln.Addr().String()
+}
+
+// startServer serves srv on ln until the end of the test
+func startServer(t *testing.T, ln net.Listener, srv *http.Server) {
+	t.Helper()
+	t.Cleanup(func() { _ = srv.Close() })
 	go func() { _ = srv.Serve(ln) }()
 }
 
 // serveLocal serves h on a port the kernel picks and returns the server's base URL
 func serveLocal(t *testing.T, h http.Handler) string {
 	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err, "can't bind test server")
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
-	t.Cleanup(func() {
-		_ = srv.Close()
-		_ = ln.Close()
-	})
-	go func() { _ = srv.Serve(ln) }()
-	return "http://" + ln.Addr().String()
+	ln, baseURL := listenLocal(t)
+	startServer(t, ln, &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second})
+	return baseURL
 }
 
 // freePort returns a port the kernel has just reported free, for servers that bind by number themselves
