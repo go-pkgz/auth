@@ -287,7 +287,7 @@ Message template may use the following elements:
 - `{{.Site}}` - site ID
 - `{{.URL}}` - the service URL from `Opts.URL`, without a trailing slash
 
-The template is an `html/template`, meant for HTML mail (set `ContentType: "text/html"` for the email sender below): every value is HTML-escaped, so in a plain-text message `O'Brien` arrives as `O&#39;Brien`. The template's `User` and `Address` values are stripped of line breaks and surrounding spaces and cut to 128 bytes; the tokens and the `Sender` get the values as sent. An empty template selects a built-in plain one with the user, the address, the site and the token.
+The template is an `html/template`, meant for HTML mail (set `ContentType: "text/html"` for the email sender below): every value is HTML-escaped, so in a plain-text message `O'Brien` arrives as `O&#39;Brien`. The template's `User`, `Address` and `Site` values are stripped of line breaks and surrounding spaces and cut to 128 bytes. The tokens keep all three as sent, and the `Sender` gets the address as sent. An empty template selects a built-in plain one with the user, the address, the site and the token.
 
 Sender should be provided by end-user and implements a single function interface
 

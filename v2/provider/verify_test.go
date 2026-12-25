@@ -175,6 +175,37 @@ func TestVerifyHandler_LoginSendConfirmOldTemplate(t *testing.T) {
 	assert.Regexp(t, `^test123 blah@user\.com remark42 token:[\w-]+\.[\w-]+\.[\w-]+$`, emailer.text)
 }
 
+func TestVerifyHandler_LoginSendConfirmCleansValues(t *testing.T) {
+	emailer := mockSender{}
+	e := VerifyHandler{
+		ProviderName: "test",
+		TokenService: token.NewService(token.Opts{
+			SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+		}),
+		L:        logger.Std,
+		Sender:   SenderFunc(emailer.Send),
+		Template: "{{.User}} {{.Address}} {{.Site}} {{.Token}}",
+	}
+
+	// two characters stay before the line breaks and 127 come after them, one too many
+	value := func(s string) string { return " " + s + s + "\r\n\r\n" + strings.Repeat(s, 127) }
+	cleaned := func(s string) string { return strings.Repeat(s, 128) }
+	user, address, site := value("u"), strings.Repeat("a", 129), value("s")
+	rr := httptest.NewRecorder()
+	query := url.Values{"user": {user}, "address": {address}, "site": {site}}
+	e.LoginHandler(rr, httptest.NewRequest("GET", "/login?"+query.Encode(), http.NoBody))
+	require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
+
+	fields := strings.Split(emailer.text, " ")
+	require.Len(t, fields, 4)
+	assert.Equal(t, []string{cleaned("u"), cleaned("a"), cleaned("s")}, fields[:3])
+	assert.Equal(t, address, emailer.to, "the sender gets the whole address")
+	tkn, err := e.TokenService.Parse(fields[3])
+	require.NoError(t, err)
+	assert.Equal(t, user+"::"+address, tkn.Handshake.ID, "the token has the values as sent")
+	assert.Equal(t, site, tkn.Audience[0])
+}
+
 func TestVerifyHandler_LoginSendConfirmEscapesBadInput(t *testing.T) {
 
 	emailer := mockSender{}

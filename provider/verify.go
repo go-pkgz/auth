@@ -469,7 +469,7 @@ func (e VerifyHandler) sendConfirmation(w http.ResponseWriter, r *http.Request) 
 		Address:   trim(address),
 		Token:     tkn,
 		LinkToken: linkTkn,
-		Site:      site,
+		Site:      trim(site),
 		URL:       strings.TrimSuffix(e.URL, "/"),
 	}
 	buf := bytes.Buffer{}
@@ -501,7 +501,7 @@ Token: {{.Token}}
 `
 
 func trim(inp string) string {
-	res := strings.ReplaceAll(inp, "\n", "")
+	res := strings.NewReplacer("\r", "", "\n", "").Replace(inp)
 	res = strings.TrimSpace(res)
 	if len(res) > 128 {
 		return res[:128]
