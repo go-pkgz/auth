@@ -679,6 +679,8 @@ Once the policy is on:
 * An error returned by `Get()` rejects a redirect to any host other than that of `Opts.URL`.
 * Rejected redirects are logged at `[WARN]` level with only the host portion of the URL (paths and query strings are stripped to avoid logging attacker-supplied data).
 
+A provider made from hand-built `provider.Params` and registered with `AddCustomHandler` does not get this policy from `Opts`: a nil `AllowedRedirectHosts` in its params turns off redirect host validation for that provider. Start from `service.ProviderParams`, which fills it in, or set the field yourself.
+
 ### Dev provider
 
 Working with oauth2 providers can be a pain, especially during development phase. A special, development-only provider `dev` can make it less painful. This one can be registered directly, i.e. `service.AddProvider("dev", "", "")` or `service.AddDevProvider(host, port)` and should be activated like this:

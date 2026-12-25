@@ -189,7 +189,7 @@ func TestService_ProviderParams(t *testing.T) {
 	}
 	svc.AddCustomProvider("custom", Client{"cid", "csecret"}, provider.CustomHandlerOpt{})
 	assert.Equal(t, want, registered("custom"))
-	want.UserAttributes = provider.UserAttributes{} // empty and not nil in a provider added by name
+	want.UserAttributes = provider.UserAttributes{}
 	svc.AddProvider("google", "cid", "csecret")
 	assert.Equal(t, want, registered("google"))
 
@@ -207,6 +207,12 @@ func TestService_ProviderParams(t *testing.T) {
 	withID.GithubNumericID = true
 	svc.AddGithubProviderWithNumericID("cid", "csecret")
 	assert.Equal(t, withID, registered("github"))
+}
+
+func TestService_ProviderParamsWithoutAvatarStore(t *testing.T) {
+	svc := NewService(Opts{URL: "http://127.0.0.1:8089"})
+	saver := svc.ProviderParams("cid", "csecret").AvatarSaver
+	assert.True(t, saver == nil, "expected a plain nil, got %T", saver)
 }
 
 type testLogger struct{}
@@ -461,6 +467,14 @@ func TestIntegrationList(t *testing.T) {
 	b, err := io.ReadAll(resp.Body)
 	require.NoError(t, err)
 	assert.Equal(t, `["dev","github","custom123"]`+"\n", string(b))
+}
+
+func TestService_AddCustomProviderUnreservedCharsInName(t *testing.T) {
+	svc := NewService(Opts{URL: "http://127.0.0.1:8089"})
+	svc.AddCustomProvider("my-sso.v1_test~2", Client{"cid", "csecret"}, provider.CustomHandlerOpt{})
+	p, err := svc.Provider("my-sso.v1_test~2")
+	require.NoError(t, err)
+	assert.Equal(t, "my-sso.v1_test~2", p.Name())
 }
 
 func TestIntegrationInvalidProviderNames(t *testing.T) {
