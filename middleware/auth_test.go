@@ -107,6 +107,34 @@ func TestAuthJWTCookie(t *testing.T) {
 	})
 }
 
+func TestAuthProviderOfToken(t *testing.T) {
+	a := Authenticator{Providers: []provider.Service{
+		{Provider: provider.DirectHandler{ProviderName: "local"}},
+		{Provider: provider.DirectHandler{ProviderName: "my_site"}},
+	}}
+	tests := []struct {
+		name     string
+		provider *token.AuthProvider
+		userID   string
+		allowed  bool
+	}{
+		{"registered", &token.AuthProvider{Name: "local"}, "local_123", true},
+		{"registered, other user id", &token.AuthProvider{Name: "local"}, "123", true},
+		{"registered, underscore in the name", &token.AuthProvider{Name: "my_site"}, "my_site_123", true},
+		{"not registered", &token.AuthProvider{Name: "github"}, "github_123", false},
+		{"not registered, starts like a registered one", &token.AuthProvider{Name: "local_old"}, "local_old_123", false},
+		{"no name, registered in user id", nil, "local_123", true},
+		{"empty name, registered in user id", &token.AuthProvider{}, "local_123", true},
+		{"no name, not registered in user id", nil, "github_123", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			claims := token.Claims{User: &token.User{ID: tt.userID}, AuthProvider: tt.provider}
+			assert.Equal(t, tt.allowed, a.isProviderAllowed(&claims))
+		})
+	}
+}
+
 func TestAuthJWTCookieAfterForeignCookie(t *testing.T) {
 	a := makeTestAuth(t)
 	mux := makeTestMux(t, &a, true)
