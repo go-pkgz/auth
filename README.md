@@ -386,6 +386,7 @@ Next initialize TelegramHandler with following parameters:
 * `Telegram` - Telegram API implementation. Use provider.NewTelegramAPI with following arguments
 	1. The secret token bot father gave you
 	2. An http.Client for accessing Telegram API's
+* `IgnoreToken` - optional. A function called with the token of a private `/start` message. Return true to skip the message without an answer, for example when the same bot takes the token for a subscription to notifications. Without it the user gets `ErrorMsg` for every token the provider does not know. The goroutine of `Run`, or the caller of `ProcessUpdate`, waits for it, so it must be safe for concurrent use and return quickly.
 * `ChatIDAttribute` - optional. The user ID stays the hashed `telegram_...` value; when this key is set, a fresh login also stores the user's raw Telegram chat ID as a string attribute under it (read with `user.StrAttr(key)`), so the app can message the user through the bot. Leave it empty unless the app needs the raw ID: the attribute goes into the JWT and the `/auth/user` and login responses. Users with tokens issued before the key was set get the attribute on their next login.
 * `RequireCode` - optional, off by default. The bot adds a six-digit code to `SuccessMsg`, the user types it into your site, and the site sends it with the check below. Without this option, anyone with the token can sign in as the Telegram user who presses **start**, so somebody who sends their own login link to another user can sign in as that user. Set it if your site can ask for the code.
 

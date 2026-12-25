@@ -55,6 +55,13 @@ type TelegramHandler struct {
 	AvatarSaver  AvatarSaver
 	Telegram     TelegramAPI
 
+	// IgnoreToken, when set, is called with the token of every private /start message before the login request
+	// is looked up. If it returns true, the handler skips the message without an answer. Set it when the bot also
+	// takes tokens for something else, such as subscriptions to notifications: without it a token the handler
+	// does not know is answered with ErrorMsg. The goroutine of Run, or the caller of ProcessUpdate, waits for it,
+	// so it must be safe for concurrent use and return quickly.
+	IgnoreToken func(token string) bool
+
 	run atomic.Int32 // non-zero if Run goroutine has started
 	bot struct {
 		sync.Mutex
@@ -225,6 +232,9 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *wideUpda
 		}
 
 		token := strings.TrimPrefix(update.Message.Text, "/start ")
+		if th.IgnoreToken != nil && th.IgnoreToken(token) {
+			continue
+		}
 
 		th.requests.RLock()
 		authRequest, ok := th.requests.data[token]

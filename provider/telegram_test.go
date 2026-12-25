@@ -556,6 +556,32 @@ func TestTelegramProcessUpdates_RequestOutcome(t *testing.T) {
 	}
 }
 
+func TestTelegramProcessUpdates_IgnoreToken(t *testing.T) {
+	var sent []string
+	m := &TelegramAPIMock{
+		AvatarFunc: func(context.Context, int) (string, error) { return "", nil },
+		SendFunc: func(_ context.Context, _ int, msg string) error {
+			sent = append(sent, msg)
+			return nil
+		},
+	}
+	th := &TelegramHandler{ProviderName: "telegram", Telegram: m, L: logger.NoOp, SuccessMsg: "ok", ErrorMsg: "failed",
+		IgnoreToken: func(token string) bool { return token == "subscription" }}
+	th.requests.data = map[string]tgAuthRequest{"login": {expires: time.Now().Add(time.Hour)}}
+
+	for _, tt := range []struct {
+		token string
+		sent  []string
+	}{{"subscription", nil}, {"login", []string{"ok"}}, {"unknown", []string{"failed"}}} {
+		sent = nil
+		updates := &wideUpdate{}
+		require.NoError(t, json.Unmarshal(fmt.Appendf(nil, getUpdatesResp, tt.token), updates))
+		th.processUpdates(context.Background(), updates)
+		assert.Equal(t, tt.sent, sent, tt.token)
+	}
+	assert.True(t, th.requests.data["login"].confirmed)
+}
+
 // a second /start for the same token is being processed while the browser uses the token up
 func TestTelegramProcessUpdates_UsedTokenNotRestored(t *testing.T) {
 	const tok = "registered-token"
