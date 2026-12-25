@@ -447,17 +447,27 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 		},
 	}
 
+	// remove the request before the sign-in and not after it, so only one of simultaneous calls gets it
+	th.requests.Lock()
+	authRequest, ok := th.requests.data[queryToken]
+	delete(th.requests.data, queryToken)
+	th.requests.Unlock()
+	if !ok {
+		err := errors.New("request is not found")
+		rest.SendErrorJSON(w, r, nil, http.StatusNotFound, err, err.Error())
+		return
+	}
+
 	if _, err := th.TokenService.Set(w, claims); err != nil {
+		// put the request back, the browser can try again
+		th.requests.Lock()
+		th.requests.data[queryToken] = authRequest
+		th.requests.Unlock()
 		rest.SendErrorJSON(w, r, th.L, http.StatusInternalServerError, err, "failed to set token")
 		return
 	}
 
 	rest.RenderJSON(w, claims.User)
-
-	// delete request
-	th.requests.Lock()
-	defer th.requests.Unlock()
-	delete(th.requests.data, queryToken)
 }
 
 // AuthHandler does nothing since we don't have any callbacks
