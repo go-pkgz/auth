@@ -49,14 +49,14 @@ func (p Params) saveHandshake(w http.ResponseWriter, r *http.Request, provider s
 
 // loadHandshake returns the claims saveHandshake left for the callback, only when the same provider started the login
 func (p Params) loadHandshake(w http.ResponseWriter, r *http.Request, provider string) (token.Claims, bool) {
+	logReq := withoutQuery(r)
 	claims, err := handshakeFromCookie(p.JwtService, r)
 	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to get token")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "failed to get token")
 		return token.Claims{}, false
 	}
 	if !isHandshakeFor(claims, provider) {
-		// the query may carry unused credentials, keep it out of the log
-		rest.SendErrorJSON(w, withoutQuery(r), p.L, http.StatusForbidden, nil, "invalid handshake token")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusForbidden, nil, "invalid handshake token")
 		return token.Claims{}, false
 	}
 	return claims, true
@@ -65,14 +65,15 @@ func (p Params) loadHandshake(w http.ResponseWriter, r *http.Request, provider s
 // loadUser requests the user info from infoURL and maps it to a user, who always has an ID
 func (p Params) loadUser(w http.ResponseWriter, r *http.Request, client *http.Client, infoURL string,
 	mapUser func(UserData, []byte) token.User) (token.User, bool) {
+	logReq := withoutQuery(r)
 	infoReq, err := http.NewRequestWithContext(r.Context(), http.MethodGet, infoURL, http.NoBody)
 	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to make user info request")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "failed to make user info request")
 		return token.User{}, false
 	}
 	uinfo, err := client.Do(infoReq)
 	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusServiceUnavailable, err, "failed to get client info")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusServiceUnavailable, err, "failed to get client info")
 		return token.User{}, false
 	}
 	defer func() {
@@ -83,20 +84,20 @@ func (p Params) loadUser(w http.ResponseWriter, r *http.Request, client *http.Cl
 
 	// an error body carries no identity fields, mapping it would hash empty values into a shared id
 	if uinfo.StatusCode < http.StatusOK || uinfo.StatusCode >= http.StatusMultipleChoices {
-		rest.SendErrorJSON(w, r, p.L, http.StatusServiceUnavailable,
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusServiceUnavailable,
 			fmt.Errorf("status %s", uinfo.Status), "failed to get user info")
 		return token.User{}, false
 	}
 
 	data, err := io.ReadAll(uinfo.Body)
 	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to read user info")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "failed to read user info")
 		return token.User{}, false
 	}
 
 	jData := map[string]any{}
 	if e := json.Unmarshal(data, &jData); e != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, e, "failed to unmarshal user info")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, e, "failed to unmarshal user info")
 		return token.User{}, false
 	}
 	p.Logf("[DEBUG] got raw user info %s", userDataLogSummary(jData))
@@ -104,7 +105,7 @@ func (p Params) loadUser(w http.ResponseWriter, r *http.Request, client *http.Cl
 	u := mapUser(jData, data)
 	// a user without id is the same user for everyone mapped this way
 	if u.ID == "" {
-		rest.SendErrorJSON(w, r, p.L, http.StatusServiceUnavailable, fmt.Errorf("no user id"), "failed to get user info")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusServiceUnavailable, fmt.Errorf("no user id"), "failed to get user info")
 		return token.User{}, false
 	}
 	return u, true
@@ -118,7 +119,7 @@ func (p Params) saveAvatar(w http.ResponseWriter, r *http.Request, u *token.User
 	}
 	res, err := setAvatar(r.Context(), p.AvatarSaver, *u, client)
 	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
+		rest.SendErrorJSON(w, withoutQuery(r), p.L, http.StatusInternalServerError, err, "failed to save avatar to proxy")
 		return false
 	}
 	*u = res
@@ -127,15 +128,16 @@ func (p Params) saveAvatar(w http.ResponseWriter, r *http.Request, u *token.User
 
 // startSession signs the user in: the session of u replaces the handshake in the JWT cookie
 func (p Params) startSession(w http.ResponseWriter, r *http.Request, provider string, u *token.User, handshake token.Claims) bool {
+	logReq := withoutQuery(r)
 	claims, err := sessionClaims(u, provider, p.Issuer, handshake.Audience)
 	if err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to make claim's id")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "failed to make claim's id")
 		return false
 	}
 	claims.SessionOnly, claims.NoAva = handshake.SessionOnly, handshake.NoAva
 
 	if _, err = p.JwtService.Set(w, claims); err != nil {
-		rest.SendErrorJSON(w, r, p.L, http.StatusInternalServerError, err, "failed to set token")
+		rest.SendErrorJSON(w, logReq, p.L, http.StatusInternalServerError, err, "failed to set token")
 		return false
 	}
 	return true

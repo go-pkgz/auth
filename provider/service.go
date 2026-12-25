@@ -145,7 +145,7 @@ func sessionOnlyFromRequest(r *http.Request) bool {
 	return false
 }
 
-// withoutQuery returns a copy of r without the query, to log a request whose query can carry a token
+// withoutQuery returns a copy of r without the query, to log a request whose query can carry credentials
 func withoutQuery(r *http.Request) *http.Request {
 	cr := *r
 	u := *r.URL

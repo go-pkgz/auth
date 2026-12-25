@@ -55,6 +55,7 @@ func (h Oauth1Handler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 // AuthHandler fills user info and redirects to "from" url. This is callback url redirected locally by browser
 // GET /callback
 func (h Oauth1Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
+	logReq := withoutQuery(r)
 	oauthClaims, ok := h.loadHandshake(w, r, h.name)
 	if !ok {
 		return
@@ -62,14 +63,14 @@ func (h Oauth1Handler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 
 	requestToken, verifier, err := oauth1.ParseAuthorizationCallback(r)
 	if err != nil {
-		rest.SendErrorJSON(w, r, h.L, http.StatusInternalServerError, err, "failed to parse response from oauth1 server")
+		rest.SendErrorJSON(w, logReq, h.L, http.StatusInternalServerError, err, "failed to parse response from oauth1 server")
 		return
 	}
 
 	h.conf.HTTPClient = tokenClient(r, h.conf.HTTPClient)
 	accessToken, accessSecret, err := h.conf.AccessToken(requestToken, oauthClaims.Handshake.State, verifier)
 	if err != nil {
-		rest.SendErrorJSON(w, r, h.L, http.StatusInternalServerError, err, "failed to get accessToken and accessSecret")
+		rest.SendErrorJSON(w, logReq, h.L, http.StatusInternalServerError, err, "failed to get accessToken and accessSecret")
 		return
 	}
 

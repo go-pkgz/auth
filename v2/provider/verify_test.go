@@ -855,6 +855,38 @@ func TestVerifyHandler_LoginAcceptConfirmFromRejectsExternalHost(t *testing.T) {
 	assert.NotContains(t, rr.Body.String(), "evil.example.com")
 }
 
+// regression: a handler built without a logger panicked when it refused the redirect host.
+func TestVerifyHandler_LoginRejectsExternalHostWithoutLogger(t *testing.T) {
+	jwtSvc := token.NewService(token.Opts{
+		SecretReader:   token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+		TokenDuration:  time.Hour,
+		CookieDuration: time.Hour * 24 * 31,
+	})
+	e := VerifyHandler{
+		ProviderName:         "test",
+		TokenService:         jwtSvc,
+		Issuer:               "iss-test",
+		AllowedRedirectHosts: token.AllowedHostsFunc(func() ([]string, error) { return nil, nil }),
+	}
+
+	confTok, err := jwtSvc.Token(token.Claims{
+		AuthProvider: &token.AuthProvider{Name: "test"},
+		Handshake:    &token.Handshake{ID: "test123::blah@user.com", From: "https://evil.example.com/phish"},
+		RegisteredClaims: jwt.RegisteredClaims{
+			Audience:  []string{"remark42"},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour)),
+		},
+	})
+	require.NoError(t, err)
+
+	rr := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/login?token="+confTok, http.NoBody)
+	require.NotPanics(t, func() { e.LoginHandler(rr, req) })
+	assert.Equal(t, http.StatusOK, rr.Code, "must return user JSON, not redirect")
+	assert.Empty(t, rr.Header().Get("Location"))
+	assert.Contains(t, rr.Body.String(), `"name":"test123"`)
+}
+
 func TestVerifyHandler_LoginAcceptConfirmFromAllowsAllowlistedHost(t *testing.T) {
 	jwtSvc := token.NewService(token.Opts{
 		SecretReader:   token.SecretFunc(func(string) (string, error) { return "secret", nil }),

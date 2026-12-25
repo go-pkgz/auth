@@ -275,10 +275,11 @@ func (ah *AppleHandler) LoginHandler(w http.ResponseWriter, r *http.Request) {
 // AuthHandler fills user info and redirects to "from" url. This is callback url redirected locally by browser.
 // POST /callback, as Apple's form_post response mode sends it
 func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
+	logReq := withoutQuery(r)
 
 	// read response form data
 	if err := r.ParseForm(); err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "read callback response from data failed")
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusInternalServerError, err, "read callback response from data failed")
 		return
 	}
 
@@ -297,19 +298,19 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 
 	retrievedState := oauthClaims.Handshake.State
 	if retrievedState == "" || retrievedState != state {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusForbidden, nil, "unexpected state")
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusForbidden, nil, "unexpected state")
 		return
 	}
 
 	var resp appleVerificationResponse
 	err := ah.exchange(r.Context(), code, ah.makeRedirURL(r.URL.Path), &resp)
 	if err != nil {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, err, "exchange failed")
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusInternalServerError, err, "exchange failed")
 		return
 	}
 	ah.Logf("[DEBUG] apple exchange response: %s", appleVerificationResponseLogSummary(resp))
 	if resp.Error != "" {
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, nil, fmt.Sprintf("fetch IDtoken response error: %s", resp.Error))
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusInternalServerError, nil, fmt.Sprintf("fetch IDtoken response error: %s", resp.Error))
 		return
 	}
 
@@ -319,13 +320,13 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 	_, err = jwt.ParseWithClaims(resp.IDToken, tokenClaims, ah.jwkKeyFunc(r.Context()))
 	if err != nil {
 		ah.Logf("[ERROR] failed to get claims: " + err.Error())
-		rest.SendErrorJSON(w, r, ah.L, http.StatusInternalServerError, nil, fmt.Sprintf("failed to token validation, key is invalid: %s", resp.Error))
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusInternalServerError, nil, fmt.Sprintf("failed to token validation, key is invalid: %s", resp.Error))
 		return
 	}
 
 	if err = validateAppleIDClaims(tokenClaims, ah.conf.ClientID); err != nil {
 		ah.Logf("[WARN] apple id_token rejected: %s", err.Error())
-		rest.SendErrorJSON(w, r, ah.L, http.StatusForbidden, nil, "invalid id_token")
+		rest.SendErrorJSON(w, logReq, ah.L, http.StatusForbidden, nil, "invalid id_token")
 		return
 	}
 
