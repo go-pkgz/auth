@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/md5" //nolint gosec
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -157,6 +158,17 @@ func redactAvatarURL(raw string) string {
 	return "<unparseable>"
 }
 
+// withoutURL returns the cause of a failed request without the address, which redactAvatarURL keeps out of the log
+func withoutURL(err error) error {
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		return err
+	}
+	// errors about a malformed address or header quote it, so the text ends at the first quote
+	reason, _, _ := strings.Cut(urlErr.Err.Error(), `"`)
+	return errors.New(strings.TrimRight(reason, ": "))
+}
+
 // load fetches an avatar from a remote url and returns the body bytes, capped at
 // maxAvatarFetchSize. The bytes are passed straight to resize without an
 // intermediate Reader wrapper so we don't pay for buffering twice.
@@ -177,7 +189,7 @@ func (p *Proxy) load(url string, client *http.Client) ([]byte, error) {
 		return e
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to fetch avatar from the orig: %w", err)
+		return nil, fmt.Errorf("failed to fetch avatar from the orig: %w", withoutURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 

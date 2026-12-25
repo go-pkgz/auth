@@ -173,6 +173,45 @@ func TestAvatar_RedactAvatarURL(t *testing.T) {
 	}
 }
 
+func TestAvatar_PutFailedLogsNoAddress(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			w.Header().Set("Location", "http://127.0.0.1:1/private/pic.jpg?sig=signed")
+			w.WriteHeader(http.StatusFound)
+		case "/malformed-redirect":
+			w.Header().Set("Location", "http://127.0.0.1:port/private/pic.jpg?sig=signed")
+			w.WriteHeader(http.StatusFound)
+		case "/malformed-header":
+			w.Header().Set("Location", "http://127.0.0.1:1/private/pic.jpg?sig=signed\x01")
+			w.WriteHeader(http.StatusFound)
+		}
+	}))
+	defer ts.Close()
+
+	tests := []struct{ name, picture, reason string }{
+		{"refused", "http://127.0.0.1:1/private/pic.jpg?sig=signed", "connection refused"},
+		{"refused after a redirect", ts.URL + "/redirect?sig=signed", "connection refused"},
+		{"malformed redirect", ts.URL + "/malformed-redirect?sig=signed", "failed to parse Location header"},
+		{"malformed header", ts.URL + "/malformed-header?sig=signed", "malformed MIME header line"},
+		{"malformed", "http://127.0.0.1:port/private/pic.jpg?sig=signed", "invalid port"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			l := logger.Func(func(format string, args ...any) { fmt.Fprintf(&buf, format+"\n", args...) })
+			p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(t.TempDir()), L: l}
+			_, err := p.Put(token.User{ID: "user1", Name: "user1 name", Picture: tt.picture}, &http.Client{Timeout: time.Second})
+			require.NoError(t, err)
+			assert.Contains(t, buf.String(), "failed to fetch avatar from the orig")
+			assert.Contains(t, buf.String(), tt.reason)
+			for _, part := range []string{"private", "signed", "redirect?", ":port"} {
+				assert.NotContains(t, buf.String(), part)
+			}
+		})
+	}
+}
+
 func TestAvatar_PutIdenticon(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.Print("request: ", r.URL.Path)
