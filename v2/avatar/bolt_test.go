@@ -2,7 +2,6 @@ package avatar
 
 import (
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,8 +13,6 @@ import (
 	bolt "go.etcd.io/bbolt"
 	bolterrors "go.etcd.io/bbolt/errors"
 )
-
-var testDB = "/tmp/test-remark-avatars.db"
 
 func TestNewBoltDBReleasesLockOnInitError(t *testing.T) {
 	fileName := filepath.Join(t.TempDir(), "avatars.db")
@@ -100,21 +97,17 @@ func TestBoltDB_List(t *testing.T) {
 }
 
 func TestBoltDB_DoubleClose(t *testing.T) {
-	_ = os.Remove(testDB)
-	boltStore, err := NewBoltDB(testDB, bolt.Options{})
+	boltStore, err := NewBoltDB(filepath.Join(t.TempDir(), "avatars.db"), bolt.Options{})
 	require.Nil(t, err)
 	assert.NoError(t, boltStore.Close())
 	assert.NoError(t, boltStore.Close(), "second call should not result in panic or errors")
-	_ = os.Remove(testDB)
 }
 
 // makes new boltdb, put two records
 func prepBoltStore(t *testing.T) (blt *BoltDB, teardown func()) {
-	_ = os.Remove(testDB)
-	boltStore, err := NewBoltDB(testDB, bolt.Options{})
+	boltStore, err := NewBoltDB(filepath.Join(t.TempDir(), "avatars.db"), bolt.Options{})
 	require.Nil(t, err)
 	return boltStore, func() {
 		assert.NoError(t, boltStore.Close())
-		_ = os.Remove(testDB)
 	}
 }

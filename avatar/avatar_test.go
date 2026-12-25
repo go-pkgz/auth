@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -55,21 +56,17 @@ func TestAvatar_Put(t *testing.T) {
 		}
 		http.Error(w, "not found", http.StatusNotFound)
 	}))
-	defer func() {
-		_ = os.RemoveAll("/tmp/avatars.test/")
-		ts.Close()
-	}()
+	defer ts.Close()
 
-	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS("/tmp/avatars.test"), L: logger.NoOp}
-	assert.NoError(t, os.MkdirAll("/tmp/avatars.test", 0o700))
-	defer os.RemoveAll("/tmp/avatars.test")
+	dir := t.TempDir()
+	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(dir), L: logger.NoOp}
 
 	client := &http.Client{Timeout: time.Second}
 	u := token.User{ID: "user1", Name: "user1 name", Picture: ts.URL + "/pic.png"}
 	res, err := p.Put(u, client)
 	assert.NoError(t, err)
 	assert.Equal(t, "http://localhost:8080/avatar/b3daa77b4c04a9551b8781d03191fe098f325e67.image", res)
-	fi, err := os.Stat("/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
+	fi, err := os.Stat(dir + "/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(len(pngBytes)), fi.Size())
 
@@ -77,7 +74,7 @@ func TestAvatar_Put(t *testing.T) {
 	res, err = p.Put(u, client)
 	assert.NoError(t, err)
 	assert.Equal(t, "http://localhost:8080/avatar/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image", res)
-	fi, err = os.Stat("/tmp/avatars.test/84/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image")
+	fi, err = os.Stat(dir + "/84/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(len(pngBytes)), fi.Size())
 }
@@ -113,12 +110,12 @@ func TestAvatar_PutContent(t *testing.T) {
 	pngBytes, err := os.ReadFile("testdata/circles.png")
 	require.NoError(t, err)
 
-	defer func() { _ = os.RemoveAll("/tmp/avatars.put-content.test/") }()
-	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS("/tmp/avatars.put-content.test"), L: logger.Std}
+	dir := filepath.Join(t.TempDir(), "avatars")
+	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(dir), L: logger.Std}
 	got, err := p.PutContent("user1", bytes.NewReader(pngBytes))
 	require.NoError(t, err)
 	assert.Equal(t, "http://localhost:8080/avatar/b3daa77b4c04a9551b8781d03191fe098f325e67.image", got)
-	fi, err := os.Stat("/tmp/avatars.put-content.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
+	fi, err := os.Stat(dir + "/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
 	require.NoError(t, err)
 	assert.Greater(t, fi.Size(), int64(0))
 
@@ -180,24 +177,22 @@ func TestAvatar_PutIdenticon(t *testing.T) {
 		log.Print("request: ", r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
 	}))
-	defer func() {
-		_ = os.RemoveAll("/tmp/avatars.test/")
-		ts.Close()
-	}()
-	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS("/tmp/avatars.test"), L: logger.Std}
+	defer ts.Close()
+	dir := filepath.Join(t.TempDir(), "avatars")
+	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(dir), L: logger.Std}
 	client := &http.Client{Timeout: time.Second}
 
 	u := token.User{ID: "user1", Name: "user1 name"}
 	res, err := p.Put(u, client)
 	assert.NoError(t, err)
 	assert.Equal(t, "http://localhost:8080/avatar/b3daa77b4c04a9551b8781d03191fe098f325e67.image", res)
-	fi, err := os.Stat("/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
+	fi, err := os.Stat(dir + "/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
 	assert.NoError(t, err)
 	// the identicon is encoded by the standard library, so its byte count moves with the Go
 	// release: this read 999 until Go 1.27 changed the encoder. This Proxy has no ResizeLimit, so
 	// resize returns the body verbatim and the stored identicon keeps the generator's 300x300
 	_ = fi
-	assertStoredImage(t, "/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", 300)
+	assertStoredImage(t, dir+"/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", 300)
 
 }
 
@@ -207,19 +202,17 @@ func TestAvatar_PutFailed(t *testing.T) {
 		log.Print("request: ", r.URL.Path)
 		w.WriteHeader(http.StatusNotFound)
 	}))
-	defer func() {
-		_ = os.RemoveAll("/tmp/avatars.test/")
-		ts.Close()
-	}()
+	defer ts.Close()
 
-	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS("/tmp/avatars.test"), L: logger.Std}
+	dir := filepath.Join(t.TempDir(), "avatars")
+	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(dir), L: logger.Std}
 	client := &http.Client{Timeout: time.Second}
 
 	u := token.User{ID: "user2", Name: "user2 name", Picture: "http://127.0.0.1:22345/avater/pic"}
 	res, err := p.Put(u, client)
 	require.NoError(t, err)
 	assert.Equal(t, "http://localhost:8080/avatar/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image", res)
-	avatarPath := "/tmp/avatars.test/84/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image"
+	avatarPath := dir + "/84/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image"
 	fi, err := os.Stat(avatarPath)
 	require.NoError(t, err)
 	// same as above: no ResizeLimit on this Proxy, so the generator's 300x300 is what is stored
@@ -320,9 +313,8 @@ func TestAvatar_Routes(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	p := Proxy{RoutePath: "/avatar", Store: NewLocalFS("/tmp/avatars.test"), L: logger.Std}
-	assert.NoError(t, os.MkdirAll("/tmp/avatars.test", 0o700))
-	defer os.RemoveAll("/tmp/avatars.test")
+	dir := t.TempDir()
+	p := Proxy{RoutePath: "/avatar", Store: NewLocalFS(dir), L: logger.Std}
 	client := &http.Client{Timeout: time.Second}
 
 	u := token.User{ID: "user1", Name: "user1 name", Picture: ts.URL + "/pic.png"}
@@ -418,9 +410,8 @@ func TestAvatar_WithValidPictures(t *testing.T) {
 	}))
 	defer ts.Close()
 
-	p := Proxy{RoutePath: "/avatar", Store: NewLocalFS("/tmp/avatars.test"), L: logger.Std}
-	assert.NoError(t, os.MkdirAll("/tmp/avatars.test", 0o700))
-	defer os.RemoveAll("/tmp/avatars.test")
+	dir := t.TempDir()
+	p := Proxy{RoutePath: "/avatar", Store: NewLocalFS(dir), L: logger.Std}
 	client := &http.Client{Timeout: time.Second}
 
 	testCases := []struct {

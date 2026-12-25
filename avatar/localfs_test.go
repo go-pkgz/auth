@@ -13,10 +13,8 @@ import (
 )
 
 func TestAvatarStoreFS_Put(t *testing.T) {
-	p := NewLocalFS("/tmp/avatars.test")
-	err := os.MkdirAll("/tmp/avatars.test", 0o700)
-	require.NoError(t, err)
-	defer os.RemoveAll("/tmp/avatars.test")
+	dir := t.TempDir()
+	p := NewLocalFS(dir)
 
 	avatar, err := p.Put("user1", nil)
 	assert.Equal(t, "", avatar)
@@ -25,14 +23,14 @@ func TestAvatarStoreFS_Put(t *testing.T) {
 	avatar, err = p.Put("user1", strings.NewReader("some picture bin data"))
 	require.Nil(t, err)
 	assert.Equal(t, "b3daa77b4c04a9551b8781d03191fe098f325e67.image", avatar)
-	fi, err := os.Stat("/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
+	fi, err := os.Stat(dir + "/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(21), fi.Size())
 
 	avatar, err = p.Put("user2", strings.NewReader("some picture bin data 123"))
 	require.Nil(t, err)
 	assert.Equal(t, "a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image", avatar)
-	fi, err = os.Stat("/tmp/avatars.test/84/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image")
+	fi, err = os.Stat(dir + "/84/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(25), fi.Size())
 
@@ -40,7 +38,7 @@ func TestAvatarStoreFS_Put(t *testing.T) {
 	avatar, err = p.Put("f1881c06eec96db9901c7bbfe41c42a3f08e9cb8.image", strings.NewReader("some picture bin data 123"))
 	require.Nil(t, err)
 	assert.Equal(t, "f1881c06eec96db9901c7bbfe41c42a3f08e9cb8.image", avatar)
-	fi, err = os.Stat("/tmp/avatars.test/56/f1881c06eec96db9901c7bbfe41c42a3f08e9cb8.image")
+	fi, err = os.Stat(dir + "/56/f1881c06eec96db9901c7bbfe41c42a3f08e9cb8.image")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(25), fi.Size())
 
@@ -50,7 +48,7 @@ func TestAvatarStoreFS_Put(t *testing.T) {
 	avatar, err = p.Put("user3", file)
 	require.Nil(t, err)
 	assert.Equal(t, "0b7f849446d3383546d15a480966084442cd2193.image", avatar)
-	fi, err = os.Stat("/tmp/avatars.test/60/0b7f849446d3383546d15a480966084442cd2193.image")
+	fi, err = os.Stat(dir + "/60/0b7f849446d3383546d15a480966084442cd2193.image")
 	assert.NoError(t, err)
 	assert.Equal(t, int64(11392), fi.Size())
 
@@ -60,18 +58,18 @@ func TestAvatarStoreFS_Put(t *testing.T) {
 }
 
 func TestAvatarStoreFS_Get(t *testing.T) {
-	p := NewLocalFS("/tmp/avatars.test")
-	err := os.MkdirAll("/tmp/avatars.test/30", 0o700)
+	dir := t.TempDir()
+	p := NewLocalFS(dir)
+	err := os.MkdirAll(dir+"/30", 0o700)
 	require.NoError(t, err)
-	defer os.RemoveAll("/tmp/avatars.test")
 
 	// file not exists
 	r, size, err := p.Get("some_random_name.image")
 	assert.Nil(t, r)
 	assert.Equal(t, 0, size)
-	assert.EqualError(t, err, "can't load avatar some_random_name.image, id: open /tmp/avatars.test/91/some_random_name.image: no such file or directory")
+	assert.EqualError(t, err, "can't load avatar some_random_name.image, id: open "+dir+"/91/some_random_name.image: no such file or directory")
 	// file exists
-	err = os.WriteFile("/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", []byte("something"), 0666) //nolint
+	err = os.WriteFile(dir+"/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", []byte("something"), 0666) //nolint
 	assert.NoError(t, err)
 	r, size, err = p.Get("b3daa77b4c04a9551b8781d03191fe098f325e67.image")
 
@@ -101,48 +99,46 @@ func TestAvatarStoreFS_Location(t *testing.T) {
 }
 
 func TestAvatarStoreFS_ID(t *testing.T) {
-	p := NewLocalFS("/tmp/avatars.test")
-	err := os.MkdirAll("/tmp/avatars.test/30", 0o700)
+	dir := t.TempDir()
+	p := NewLocalFS(dir)
+	err := os.MkdirAll(dir+"/30", 0o700)
 	require.NoError(t, err)
-	defer os.RemoveAll("/tmp/avatars.test")
 
 	// file not exists
 	id := p.ID("some_random_name.image")
 	assert.Equal(t, "a008de0a2ccb3308b5d99ffff66436e15538f701", id) // "some_random_name.image"
 	// file exists
-	err = os.WriteFile("/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", []byte("something"), 0666) //nolint
+	err = os.WriteFile(dir+"/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", []byte("something"), 0666) //nolint
 	require.NoError(t, err)
 	touch := time.Date(2017, 7, 14, 2, 40, 0, 0, time.UTC) // 1500000000
-	err = os.Chtimes("/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", touch, touch)
+	err = os.Chtimes(dir+"/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", touch, touch)
 	require.NoError(t, err)
 	id = p.ID("b3daa77b4c04a9551b8781d03191fe098f325e67.image")
 	assert.Equal(t, "325d5b451f32c2f8e7f30a9fd65bff6a42954d9a", id)
 }
 
 func TestAvatarStoreFS_Remove(t *testing.T) {
-	p := NewLocalFS("/tmp/avatars.test")
-	err := os.MkdirAll("/tmp/avatars.test/30", 0o700)
+	dir := t.TempDir()
+	p := NewLocalFS(dir)
+	err := os.MkdirAll(dir+"/30", 0o700)
 	require.NoError(t, err)
-	defer os.RemoveAll("/tmp/avatars.test")
 
 	assert.Error(t, p.Remove("no-such-avatar"), "remove non-existing avatar")
-	err = os.WriteFile("/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", []byte("something"), 0666) //nolint
+	err = os.WriteFile(dir+"/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", []byte("something"), 0666) //nolint
 	require.NoError(t, err)
 
 	assert.NoError(t, p.Remove("b3daa77b4c04a9551b8781d03191fe098f325e67.image"))
-	_, err = os.Stat("/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
+	_, err = os.Stat(dir + "/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
 	assert.Error(t, err, "removed for real")
 	t.Log(err)
 }
 
 func TestAvatarStoreFS_List(t *testing.T) {
-	p := NewLocalFS("/tmp/avatars.test")
-	err := os.MkdirAll("/tmp/avatars.test", 0o700)
-	require.NoError(t, err)
-	defer os.RemoveAll("/tmp/avatars.test")
+	dir := t.TempDir()
+	p := NewLocalFS(dir)
 
 	// write some avatars
-	_, err = p.Put("user1", strings.NewReader("some picture bin data 1"))
+	_, err := p.Put("user1", strings.NewReader("some picture bin data 1"))
 	require.Nil(t, err)
 	_, err = p.Put("user2", strings.NewReader("some picture bin data 2"))
 	require.Nil(t, err)
@@ -164,10 +160,10 @@ func TestAvatarStoreFS_List(t *testing.T) {
 }
 
 func BenchmarkAvatarStoreFS_ID(b *testing.B) {
-	p := NewLocalFS("/tmp/avatars.test")
-	_ = os.MkdirAll("/tmp/avatars.test/30", 0o700)
-	defer os.RemoveAll("/tmp/avatars.test")
-	err := os.WriteFile("/tmp/avatars.test/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", []byte("something"), 0666) //nolint
+	dir := b.TempDir()
+	p := NewLocalFS(dir)
+	_ = os.MkdirAll(dir+"/30", 0o700)
+	err := os.WriteFile(dir+"/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", []byte("something"), 0666) //nolint
 	require.NoError(b, err)
 
 	b.ResetTimer()

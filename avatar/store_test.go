@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sort"
 	"strings"
@@ -19,17 +20,14 @@ func TestAvatarStore_Migrate(t *testing.T) {
 		t.Skip("ENABLE_MONGO_TESTS env variable is not set")
 	}
 	// prep localfs
-	plocal := NewLocalFS("/tmp/avatars.test")
-	err := os.MkdirAll("/tmp/avatars.test", 0o700)
-	require.NoError(t, err)
-	defer os.RemoveAll("/tmp/avatars.test")
+	plocal := NewLocalFS(t.TempDir())
 
 	// prep gridfs
 	pgfs := prepGFStore(t)
 	defer pgfs.Close()
 
 	// write to localfs
-	_, err = plocal.Put("user1", strings.NewReader("some picture bin data 1"))
+	_, err := plocal.Put("user1", strings.NewReader("some picture bin data 1"))
 	require.Nil(t, err)
 	_, err = plocal.Put("user2", strings.NewReader("some picture bin data 2"))
 	require.Nil(t, err)
@@ -58,15 +56,16 @@ func TestAvatarStore_Migrate(t *testing.T) {
 }
 
 func TestStore_NewStore(t *testing.T) {
+	loc := filepath.Join(t.TempDir(), "ava_tmp")
 	tbl := []struct {
 		name string
 		uri  string
 		res  string
 		err  error
 	}{
-		{"local fs, default", "/tmp/ava_tmp", "localfs, path=/tmp/ava_tmp", nil},
-		{"local fs, file: prefix", "file:///tmp/ava_tmp", "localfs, path=/tmp/ava_tmp", nil},
-		{"bolt", "bolt:///tmp/ava_tmp", "boltdb, path=/tmp/ava_tmp", nil},
+		{"local fs, default", loc, "localfs, path=" + loc, nil},
+		{"local fs, file: prefix", "file://" + loc, "localfs, path=" + loc, nil},
+		{"bolt", "bolt://" + loc, "boltdb, path=" + loc, nil},
 		{"valid mongo", "mongodb://127.0.0.1:27017/test?ava_db=db1&ava_coll=coll1", "mongo (grid fs), db=db1, bucket=coll1", nil},
 		{"invalid mongo", "mongodb://127.0.0.1:1/test?ava_db=db1&ava_coll=coll1&serverSelectionTimeoutMS=200", "",
 			fmt.Errorf("failed to connect to mongo server")},
