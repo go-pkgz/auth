@@ -22,54 +22,14 @@ This library provides "social login" with Github, Google, Facebook, Microsoft, T
 - Wrappers to extract user info from the request
 - Role based access control
 
-## v1 vs v2 Differences
+For new projects, use v2, `github.com/go-pkgz/auth/v2`. Version 1 gets security fixes where its dependencies allow; the differences and the steps to migrate are in [v1 vs v2 Differences](#v1-vs-v2-differences).
 
-The v2 version of this library is now the actively developed version, and we recommend using it for new projects.
+## Contents
 
-Version 1 gets security fixes where its dependencies allow.
-
-**v1 releases after v1.31.0 are not vulnerable to CVE-2025-30204** ([GO-2025-3553](https://pkg.go.dev/vuln/GO-2025-3553), excessive memory allocation during header parsing in `github.com/golang-jwt/jwt`); v1.31.0 and earlier are affected and should be upgraded. Client-supplied JWTs parsed by the library pass through `token.Service.Parse`, which checks for exactly three dot-separated parts before invoking jwt. The only other JWT parsing in v1 handles an ID token from Apple's token endpoint and a locally generated client secret. Direct application calls to jwt v3 are not protected by this check.
-
-On those releases, govulncheck still reports the advisory because v1 depends on jwt v3, which has no fixed release. v2 uses `github.com/golang-jwt/jwt/v5`, which has the fix.
-
-Key differences include:
-
-- JWT library updated to use `github.com/golang-jwt/jwt/v5` (from v3)
-- JWT token claims use modern structures from jwt/v5:
-    - `StandardClaims` replaced with `RegisteredClaims`
-    - `Claims.ExpiresAt` changed from `int64` to `*jwt.NumericDate`
-    - `Claims.NotBefore` changed from `int64` to `*jwt.NumericDate`
-    - `Claims.IssuedAt` changed from `int64` to `*jwt.NumericDate`
-    - `ID` field renamed from `Id`
-    - `Audience` changed from `string` to `[]string`. Tokens issued by the library still encode a single audience as a string, as v1 tokens do. Earlier v2 releases had `token.NewService` set `jwt.MarshalSingleStringAsArray` to `false` for the whole process; it now leaves the setting unchanged. With the golang-jwt default (`true`), tokens an application signs itself with `jwt.ClaimStrings` and direct JSON encoding of `token.Claims` encode a single audience as an array. An application can set the variable to `false` itself to keep its previous encoding
-- RefreshCache interface signatures updated to use strongly typed values:
-    - `Get(key string) (value token.Claims, ok bool)`
-    - `Set(key string, value token.Claims)`
-- Improved type safety for various interfaces and functions
-- `Opts.ErrorHandler` and `middleware.ErrorHandlerFunc` exist in v2 only; v1 always answers with the plain text "Unauthorized" (401) or "Access denied" (403)
-
-To migrate from v1 to v2:
-
-1. Update import paths to use `/v2` (e.g., `github.com/go-pkgz/auth/v2`)
-2. Update any custom code that accesses token fields to use the new structures
-3. If implementing RefreshCache interface, update method signatures
-
-<details>
-<summary>Complex Project Migration</summary>
-
-For a real-world example of migrating a complex project from v1 to v2, see [Remark42's migration PR](https://github.com/umputun/remark42/pull/1758). This migration included:
-
-- Updating all auth package imports to use `/v2`
-- Modifying token handling code to work with the new JWT v5 structures:
-  - Changing `StandardClaims` references to `RegisteredClaims`
-  - Updating code accessing token expiration times to use `*jwt.NumericDate`
-  - Converting string audience fields to use string arrays - it was a single string in the v3
-- Updating RefreshCache implementation to match the new interface
-- Adjusting tests to accommodate the new token structure
-- Fixing token claims validation and verification logic
-
-The PR demonstrates how to handle migration for a production application with extensive auth usage.
-</details>
+- Set up a service: [Install](#install), [Usage](#usage), [Middleware](#middleware), [Details](#details), [Options](#options), [Routes](#api), [Logging](#logging)
+- Sign users in: [OAuth2 providers](#register-oauth2-providers), [Apple](#apple-auth-provider), [Telegram](#telegram), [name and password](#direct-authentication), [email or another message](#verified-authentication), [another OAuth2 server](#custom-oauth2), [a handler of your own](#self-implemented-auth-handler), [dev provider for local work](#dev-provider), [linking an anonymous user](#linking-an-anonymous-user-after-login)
+- Work with users and tokens: [User info](#user-info), [Avatar proxy](#avatar-proxy), [Customization](#customization), [rejecting tokens and users](#implementing-black-list-logic-or-some-other-filters), [Token lifetime](#token-lifetime), [header, query and basic authentication](#other-ways-to-authenticate), [several audiences](#multi-tenant-services-and-support-for-different-audiences)
+- Protect the application: [XSRF](#xsrf-protections), [redirect hosts](#allowed-redirect-hosts), [pages that show user content](#applications-that-show-user-content-on-the-auth-origin)
 
 ## Install
 
@@ -158,6 +118,15 @@ func main() {
 ```
 </details>
 
+After a login the browser holds two cookies, `JWT` and `XSRF-TOKEN`. In this example, a request to `/private` with the `JWT` cookie also has to send the value of `XSRF-TOKEN` in the `X-XSRF-TOKEN` header. Without it, `Auth` answers 401:
+
+```js
+const xsrf = document.cookie.match(/(?:^|; )XSRF-TOKEN=([^;]*)/)?.[1]
+fetch('/private', { headers: { 'X-XSRF-TOKEN': xsrf } })
+```
+
+The browser can't send the header when a user follows a link, see [XSRF Protections](#xsrf-protections) for such requests. By default the reason for the 401 is not logged; `Logger: logger.Std` shows it. For HTTPS, set `SecureCookies: true`.
+
 ## Middleware
 
 `service.Middleware()` returns a `middleware.Authenticator` (`github.com/go-pkgz/auth/v2/middleware`) with ready-to-use middleware methods:
@@ -178,6 +147,26 @@ Generally, adding support of `auth` includes a few relatively simple steps:
 3. [Add all](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Service.AddProvider) desirable authentication providers. The middleware accepts a token when its provider is registered on this service, matched by the provider name signed into the token or by the part of the user id before the first `_` (the whole id when it has none). A service registering only `bitbucket` therefore also accepts tokens of a provider named `bitbucket_dev`. A service that only verifies tokens issued elsewhere must register the same provider names.
 4. Retrieve [middleware](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Service.Middleware) and [http handlers](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Service.Handlers) from `auth.Service`
 5. Wire auth and avatar handlers into http router as sub–routes.
+
+### Options
+
+The table shows the fields of `auth.Opts` by purpose. Their types are in the [package documentation](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Opts), with the defaults that are not the zero value.
+
+| Fields | Used for |
+|---|---|
+| `URL`, `SecretReader` | required: the root URL of the service, and the secret that signs the tokens, see [Customization](#customization) |
+| `TokenDuration`, `CookieDuration`, `RefreshCache` | [how long a login lasts](#token-lifetime), and a cache against repeated refreshes of the same expired token |
+| `Issuer`, `DisableIAT` | the `iss` claim, and leaving out the `iat` claim |
+| `ClaimsUpd`, `Validator`, `ErrorHandler` (v2 only) | [changing or rejecting a token](#customization), and the answer to a refused request |
+| `AudienceReader`, `AudSecrets` | [several audiences](#multi-tenant-services-and-support-for-different-audiences) |
+| `SecureCookies`, `SameSiteCookie`, `PartitionedCookies`, `JWTCookieDomain` | attributes of both cookies |
+| `JWTCookieName`, `JWTHeaderKey`, `JWTQuery`, `DisableJWTQuery`, `SendJWTHeader` | [where the token is read from](#other-ways-to-authenticate), and sending it in a response header as well |
+| `XSRFCookieName`, `XSRFHeaderKey`, `XSRFIgnoreMethods`, `DisableXSRF` | [XSRF protection](#xsrf-protections) |
+| `AdminPasswd`, `BasicAuthChecker` | [basic authentication](#basic-authentication) |
+| `AuthRoutePath`, `AllowedRedirectHosts` | [the paths the handler answers](#api), and [where a login may redirect to](#allowed-redirect-hosts) |
+| `AvatarStore`, `AvatarRoutePath`, `AvatarResizeLimit`, `AvatarIdenticonSize`, `UseGravatar` | [avatars](#avatar-proxy); `UseGravatar` takes the picture of an email login from Gravatar |
+| `VerifConfirmationStore` | [using an email confirmation once](#confirmation-token-replay-protection) |
+| `Logger` | [logging](#logging) |
 
 ### API
 
@@ -1170,6 +1159,55 @@ below covers it while that content cannot run script. Two behaviours of the libr
   from the query. The verified and Telegram logins keep reading their confirmation token from a
   `token` parameter of their own. The parameter stays in the URL, so the application's request log
   still shows whatever a client put there.
+
+## v1 vs v2 Differences
+
+The v2 version of this library is now the actively developed version, and we recommend using it for new projects.
+
+Version 1 gets security fixes where its dependencies allow.
+
+**v1 releases after v1.31.0 are not vulnerable to CVE-2025-30204** ([GO-2025-3553](https://pkg.go.dev/vuln/GO-2025-3553), excessive memory allocation during header parsing in `github.com/golang-jwt/jwt`); v1.31.0 and earlier are affected and should be upgraded. Client-supplied JWTs parsed by the library pass through `token.Service.Parse`, which checks for exactly three dot-separated parts before invoking jwt. The only other JWT parsing in v1 handles an ID token from Apple's token endpoint and a locally generated client secret. Direct application calls to jwt v3 are not protected by this check.
+
+On those releases, govulncheck still reports the advisory because v1 depends on jwt v3, which has no fixed release. v2 uses `github.com/golang-jwt/jwt/v5`, which has the fix.
+
+Key differences include:
+
+- JWT library updated to use `github.com/golang-jwt/jwt/v5` (from v3)
+- JWT token claims use modern structures from jwt/v5:
+    - `StandardClaims` replaced with `RegisteredClaims`
+    - `Claims.ExpiresAt` changed from `int64` to `*jwt.NumericDate`
+    - `Claims.NotBefore` changed from `int64` to `*jwt.NumericDate`
+    - `Claims.IssuedAt` changed from `int64` to `*jwt.NumericDate`
+    - `ID` field renamed from `Id`
+    - `Audience` changed from `string` to `[]string`. Tokens issued by the library still encode a single audience as a string, as v1 tokens do. Earlier v2 releases had `token.NewService` set `jwt.MarshalSingleStringAsArray` to `false` for the whole process; it now leaves the setting unchanged. With the golang-jwt default (`true`), tokens an application signs itself with `jwt.ClaimStrings` and direct JSON encoding of `token.Claims` encode a single audience as an array. An application can set the variable to `false` itself to keep its previous encoding
+- RefreshCache interface signatures updated to use strongly typed values:
+    - `Get(key string) (value token.Claims, ok bool)`
+    - `Set(key string, value token.Claims)`
+- Improved type safety for various interfaces and functions
+- `Opts.ErrorHandler` and `middleware.ErrorHandlerFunc` exist in v2 only; v1 always answers with the plain text "Unauthorized" (401) or "Access denied" (403)
+
+To migrate from v1 to v2:
+
+1. Update import paths to use `/v2` (e.g., `github.com/go-pkgz/auth/v2`)
+2. Update any custom code that accesses token fields to use the new structures
+3. If implementing RefreshCache interface, update method signatures
+
+<details>
+<summary>Complex Project Migration</summary>
+
+For a real-world example of migrating a complex project from v1 to v2, see [Remark42's migration PR](https://github.com/umputun/remark42/pull/1758). This migration included:
+
+- Updating all auth package imports to use `/v2`
+- Modifying token handling code to work with the new JWT v5 structures:
+  - Changing `StandardClaims` references to `RegisteredClaims`
+  - Updating code accessing token expiration times to use `*jwt.NumericDate`
+  - Converting string audience fields to use string arrays - it was a single string in the v3
+- Updating RefreshCache implementation to match the new interface
+- Adjusting tests to accommodate the new token structure
+- Fixing token claims validation and verification logic
+
+The PR demonstrates how to handle migration for a production application with extensive auth usage.
+</details>
 
 ## Status
 
