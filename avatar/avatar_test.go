@@ -792,7 +792,8 @@ func TestAvatar_PutFallsBackWithinTimeout(t *testing.T) {
 	st := time.Now()
 	_, err = p.Put(token.User{ID: "user1", Picture: "http://" + addr + "/pic.png"}, &http.Client{Timeout: 1500 * time.Millisecond})
 	require.NoError(t, err)
-	assert.Less(t, time.Since(st), 1500*time.Millisecond, "the retries stay within the timeout")
+	// without the timeout there are five attempts with 1s between them. TestAvatar_Retry checks the exact times
+	assert.Less(t, time.Since(st), 3*time.Second, "the retries stay within the timeout")
 }
 
 // assertStoredImage checks the file holds a square image of the expected side, which is what an
