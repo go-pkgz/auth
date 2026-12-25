@@ -85,8 +85,8 @@ func (a *Authenticator) Trace(next http.Handler) http.Handler {
 	return a.auth(false)(next)
 }
 
-// auth serves a request with its user in the context. A request authenticate refuses is answered with 401
-// when reqAuth is true, and served as it came when it is false
+// auth serves a request with its user in the context. A request authenticate refuses is answered by errResponse
+// when reqAuth is true, with 401 unless ErrorHandler picks another answer, and served as it came when it is false
 func (a *Authenticator) auth(reqAuth bool) func(http.Handler) http.Handler {
 	return func(h http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -106,7 +106,8 @@ func (a *Authenticator) auth(reqAuth bool) func(http.Handler) http.Handler {
 }
 
 // authenticate returns the request with its user in the context, from basic auth or else from the token.
-// It writes cookies to w when it refreshes an expired token, and expires them when it refuses the user of a token
+// It writes cookies to w when it refreshes an expired token. When it refuses the user of a token or can't refresh
+// the token, it calls resetCookies, which decides whether the cookies are expired
 func (a *Authenticator) authenticate(w http.ResponseWriter, r *http.Request) (*http.Request, error) {
 	// use admin user basic auth if enabled but ignore when BasicAuthChecker defined
 	if a.BasicAuthChecker == nil && a.basicAdminUser(r) {
@@ -146,8 +147,9 @@ func (a *Authenticator) authenticate(w http.ResponseWriter, r *http.Request) (*h
 	return token.SetUserInfo(r, user), nil
 }
 
-// tokenUser returns the user of the claims Get returned for tkn, or an error when the Validator or the list of
-// providers refuses them. The claims of an expired token are refreshed first
+// tokenUser returns the user of the claims Get returned for tkn, refreshed when the token is expired. The Validator
+// and the list of providers check the claims as sent before that, so a refused user gets no new cookies, and
+// refreshExpiredToken runs the Validator again on the refreshed claims. A failed refresh is an error too
 func (a *Authenticator) tokenUser(w http.ResponseWriter, claims token.Claims, tkn string) (token.User, error) {
 	if a.isBlocked(tkn, claims) {
 		return token.User{}, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID)

@@ -849,6 +849,13 @@ func TestAuthJWtBlocked(t *testing.T) {
 }
 
 func TestAuthRejectionClearsCookies(t *testing.T) {
+	signer := makeTestAuth(t).JWTService.(*token.Service)
+	claims, err := signer.Parse(testJwtValidWrongProvider)
+	require.NoError(t, err)
+	claims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-time.Hour))
+	expiredWrongProvider, err := signer.Token(claims)
+	require.NoError(t, err)
+
 	tbl := []struct {
 		name      string
 		validator token.Validator
@@ -857,12 +864,23 @@ func TestAuthRejectionClearsCookies(t *testing.T) {
 		{name: "blocked by validator", jwt: testJwtValid,
 			validator: token.ValidatorFunc(func(string, token.Claims) bool { return false })},
 		{name: "provider not allowed", jwt: testJwtValidWrongProvider},
+		{name: "provider not allowed, expired token", jwt: expiredWrongProvider},
 	}
 
 	for _, tt := range tbl {
 		for _, required := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s, required=%v", tt.name, required), func(t *testing.T) {
+				var updates atomic.Int32
 				a := makeTestAuth(t)
+				a.JWTService = token.NewService(token.Opts{
+					SecretReader:   token.SecretFunc(func(string) (string, error) { return "xyz 12345", nil }),
+					TokenDuration:  time.Minute,
+					CookieDuration: time.Hour,
+					ClaimsUpd: token.ClaimsUpdFunc(func(claims token.Claims) token.Claims {
+						updates.Add(1)
+						return claims
+					}),
+				})
 				if tt.validator != nil {
 					a.Validator = tt.validator
 				}
@@ -885,9 +903,12 @@ func TestAuthRejectionClearsCookies(t *testing.T) {
 				// the cookies must be in the response the client received, not added after it was written
 				expired := map[string]bool{}
 				for _, c := range resp.Cookies() {
-					expired[c.Name] = c.MaxAge < 0 && c.Value == ""
+					assert.Empty(t, c.Value, c.Name)
+					assert.Negative(t, c.MaxAge, c.Name)
+					expired[c.Name] = true
 				}
 				assert.Equal(t, map[string]bool{"JWT": true, "XSRF-TOKEN": true}, expired)
+				assert.Zero(t, updates.Load(), "token refreshed for a refused user")
 			})
 		}
 	}
