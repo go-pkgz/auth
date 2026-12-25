@@ -144,7 +144,12 @@ Generally, adding support of `auth` includes a few relatively simple steps:
 
 1. Setup `auth.Opts` structure with all parameters. Each of them [documented](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Opts) and most of parameters are optional and have sane defaults.
 2. [Create](https://pkg.go.dev/github.com/go-pkgz/auth/v2#NewService) the new `auth.Service` with provided options.
-3. [Add all](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Service.AddProvider) desirable authentication providers. The middleware accepts a token when its provider is registered on this service, matched by the provider name signed into the token or by the part of the user id before the first `_` (the whole id when it has none). A service registering only `bitbucket` therefore also accepts tokens of a provider named `bitbucket_dev`. A service that only verifies tokens issued elsewhere must register the same provider names.
+3. [Add all](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Service.AddProvider) desirable authentication providers. The middleware accepts a token when the provider name signed into it is registered on this service. A token without a provider name is matched by the part of the user id before the first `_` (the whole id when it has none). A service that only verifies tokens issued elsewhere must register the same provider names.
+
+	> **Behaviour change:** up to v1.31.1 and v2.7.1, the user id was checked for tokens with a provider name too, so
+	> a service registering only `bitbucket` also accepted tokens of a provider named `bitbucket_dev`. To accept
+	> both now, register both names.
+
 4. Retrieve [middleware](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Service.Middleware) and [http handlers](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Service.Handlers) from `auth.Service`
 5. Wire auth and avatar handlers into http router as sub–routes.
 

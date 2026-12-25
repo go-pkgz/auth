@@ -168,24 +168,19 @@ func (a *Authenticator) isBlocked(tkn string, claims token.Claims) bool {
 	return a.Validator != nil && !a.Validator.Validate(tkn, claims)
 }
 
-// isProviderAllowed checks if user provider is allowed.
-// If provider name is explicitly set in the token claims, then that provider is checked.
+// isProviderAllowed checks if the provider named in the token is registered. Tokens made before their provider
+// was removed are rejected this way.
 //
-// If user id looks like "provider_1234567890",
-// then there is an attempt to extract provider name from that user ID.
-// Note that such read can fail if user id has multiple "_" separator symbols.
-//
-// This check is needed to reject users from providers what are used to be allowed but not anymore.
-// Such users made token before the provider was disabled and should not be allowed to login anymore.
+// A token without a provider name is checked by the user ID, by its part before the first "_". If the name of the
+// provider has "_" in it, this is only the start of the name.
 func (a *Authenticator) isProviderAllowed(claims *token.Claims) bool {
 	// TODO: remove this read when old tokens expire and all new tokens have a provider name in them
-	userIDProvider, _, _ := strings.Cut(claims.User.ID, "_")
+	name, _, _ := strings.Cut(claims.User.ID, "_")
+	if claims.AuthProvider != nil && claims.AuthProvider.Name != "" {
+		name = claims.AuthProvider.Name
+	}
 	for _, p := range a.Providers {
-		name := p.Name()
-		if claims.AuthProvider != nil && claims.AuthProvider.Name == name {
-			return true
-		}
-		if name == userIDProvider {
+		if p.Name() == name {
 			return true
 		}
 	}
