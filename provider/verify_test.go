@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -1058,6 +1059,65 @@ func TestVerifyHandler_LoginHandlerAvatarFailed(t *testing.T) {
 	handler.ServeHTTP(rr, req)
 	assert.Equal(t, 500, rr.Code)
 	assert.Equal(t, `{"error":"failed to save avatar to proxy"}`+"\n", rr.Body.String())
+}
+
+func TestVerifyHandler_Redeem(t *testing.T) {
+	newHandler := func() VerifyHandler {
+		return VerifyHandler{
+			ProviderName: "test",
+			TokenService: token.NewService(token.Opts{
+				SecretReader:   token.SecretFunc(func(string) (string, error) { return "secret", nil }),
+				TokenDuration:  time.Hour,
+				CookieDuration: time.Hour * 24 * 31,
+			}),
+			Issuer:            "iss-test",
+			L:                 logger.Std,
+			ConfirmationStore: NewInMemoryVerifStore(),
+		}
+	}
+
+	t.Run("session of the confirmed user, once", func(t *testing.T) {
+		e := newHandler()
+		claims, err := e.Redeem(t.Context(), testConfirmedToken, true)
+		require.NoError(t, err)
+		assert.Equal(t, &token.User{Name: "test123", ID: "test_63c1017838e567a526800790805eae4dc975402b"}, claims.User)
+		assert.Equal(t, "remark42", claims.Audience)
+		assert.Equal(t, "iss-test", claims.Issuer)
+		assert.Equal(t, "test", claims.AuthProvider.Name)
+		assert.True(t, claims.SessionOnly)
+		assert.Nil(t, claims.Handshake)
+
+		_, err = e.Redeem(t.Context(), testConfirmedToken, true)
+		require.ErrorIs(t, err, ErrConfirmationRefused)
+		assert.EqualError(t, err, "confirmation token already consumed: token already used")
+	})
+
+	t.Run("a token that is no confirmation is refused", func(t *testing.T) {
+		_, err := newHandler().Redeem(t.Context(), "bad", false)
+		require.ErrorIs(t, err, ErrConfirmationRefused)
+
+		e := newHandler()
+		e.ProviderName = "other"
+		_, err = e.Redeem(t.Context(), testConfirmedToken, false)
+		require.ErrorIs(t, err, ErrConfirmationRefused)
+	})
+
+	t.Run("a failure of ours is not a refusal", func(t *testing.T) {
+		down := errors.New("down")
+		e := newHandler()
+		e.ConfirmationStore = VerifConfirmationStoreFunc(func(string, time.Duration) (bool, error) { return false, down })
+		_, err := e.Redeem(t.Context(), testConfirmedToken, false)
+		require.ErrorIs(t, err, down)
+		require.ErrorIs(t, err, ErrConfirmationStore)
+		assert.NotErrorIs(t, err, ErrConfirmationRefused)
+
+		e = newHandler()
+		e.AvatarSaver = mockAvatarSaverVerif{err: down}
+		_, err = e.Redeem(t.Context(), testConfirmedToken, false)
+		require.ErrorIs(t, err, down)
+		assert.NotErrorIs(t, err, ErrConfirmationStore)
+		assert.NotErrorIs(t, err, ErrConfirmationRefused)
+	})
 }
 
 func TestVerifyHandler_AuthHandler(t *testing.T) {

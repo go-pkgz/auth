@@ -157,7 +157,7 @@ func (p Params) redirectBack(w http.ResponseWriter, r *http.Request, u *token.Us
 	}
 	// see-other makes the browser retrieve the target with GET whatever method the callback arrived with, so
 	// Apple's form_post is not replayed as a POST onto the "from" page
-	http.Redirect(w, r, from, http.StatusSeeOther)
+	http.Redirect(w, r, from, http.StatusSeeOther) //nolint:gosec // isAllowedRedirect has checked the host if AllowedRedirectHosts is set
 }
 
 // logout drops the session of a request that has one
