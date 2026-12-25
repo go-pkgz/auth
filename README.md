@@ -158,7 +158,7 @@ The table shows the fields of `auth.Opts` by purpose. Their types are in the [pa
 | `TokenDuration`, `CookieDuration`, `RefreshCache` | [how long a login lasts](#token-lifetime), and a cache against repeated refreshes of the same expired token |
 | `Issuer`, `DisableIAT` | the `iss` claim, and leaving out the `iat` claim |
 | `ClaimsUpd`, `Validator`, `ErrorHandler` (v2 only) | [changing or rejecting a token](#customization), and the answer to a refused request |
-| `AudienceReader`, `AudSecrets` | [several audiences](#multi-tenant-services-and-support-for-different-audiences) |
+| `AudienceReader`, `AudSecrets` | [several audiences](#multi-tenant-services-and-support-for-different-audiences), and [a separate secret for each](#customization) |
 | `SecureCookies`, `SameSiteCookie`, `PartitionedCookies`, `JWTCookieDomain` | attributes of both cookies |
 | `JWTCookieName`, `JWTHeaderKey`, `JWTQuery`, `DisableJWTQuery`, `SendJWTHeader` | [where the token is read from](#other-ways-to-authenticate), and sending it in a response header as well |
 | `XSRFCookieName`, `XSRFHeaderKey`, `XSRFIgnoreMethods`, `DisableXSRF` | [XSRF protection](#xsrf-protections) |
