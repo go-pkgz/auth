@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	neturl "net/url"
 	"regexp"
@@ -255,8 +256,12 @@ func (th *TelegramHandler) processUpdates(ctx context.Context, updates *wideUpda
 		authRequest.confirmed = true
 		authRequest.user = user
 
+		// a user who sent the message twice may have logged in while the picture was fetched for the second one,
+		// and a request put back then would let the same token log in again
 		th.requests.Lock()
-		th.requests.data[token] = authRequest
+		if _, ok := th.requests.data[token]; ok {
+			th.requests.data[token] = authRequest
+		}
 		th.requests.Unlock()
 
 		err = th.send(ctx, update.Message.Chat.ID, th.SuccessMsg)
@@ -442,17 +447,27 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 		},
 	}
 
+	// remove the request before the sign-in and not after it, so only one of simultaneous calls gets it
+	th.requests.Lock()
+	authRequest, ok := th.requests.data[queryToken]
+	delete(th.requests.data, queryToken)
+	th.requests.Unlock()
+	if !ok {
+		err := errors.New("request is not found")
+		rest.SendErrorJSON(w, r, nil, http.StatusNotFound, err, err.Error())
+		return
+	}
+
 	if _, err := th.TokenService.Set(w, claims); err != nil {
+		// put the request back, the browser can try again
+		th.requests.Lock()
+		th.requests.data[queryToken] = authRequest
+		th.requests.Unlock()
 		rest.SendErrorJSON(w, r, th.L, http.StatusInternalServerError, err, "failed to set token")
 		return
 	}
 
 	rest.RenderJSON(w, claims.User)
-
-	// delete request
-	th.requests.Lock()
-	defer th.requests.Unlock()
-	delete(th.requests.data, queryToken)
 }
 
 // AuthHandler does nothing since we don't have any callbacks
@@ -699,22 +714,38 @@ func (tg *tgAPI) BotInfo(ctx context.Context) (*botInfo, error) {
 	return resp.Result, nil
 }
 
+// request calls a method of the API, its parameters in the query, and decodes the answer into data. A method that
+// only reads, one whose name starts with "get", is tried up to three times. sendMessage is tried again only when
+// Telegram can't have taken the message, as after a lost answer another attempt would deliver it twice.
 func (tg *tgAPI) request(ctx context.Context, method string, data any) error {
-	return repeater.NewFixed(3, time.Millisecond*50).Do(ctx, func() error {
+	readOnly := strings.HasPrefix(method, "get")
+	httpMethod := http.MethodGet
+	if !readOnly {
+		httpMethod = http.MethodPost // net/http itself sends a GET again when a reused connection closes without an answer
+	}
+
+	retry := false // set by every attempt, read by the classifier right after it
+	rpt := repeater.NewFixed(3, time.Millisecond*50)
+	rpt.SetErrorClassifier(func(error) bool { return retry })
+	return rpt.Do(ctx, func() error {
+		retry = readOnly
 		url := fmt.Sprintf("%s/bot%s/%s", tg.baseURL, tg.token, method)
 
-		req, err := http.NewRequestWithContext(ctx, "GET", url, http.NoBody)
+		req, err := http.NewRequestWithContext(ctx, httpMethod, url, http.NoBody)
 		if err != nil {
 			return fmt.Errorf("failed to create request: %w", tg.redactToken(redactBotURLInErr(err)))
 		}
 
 		resp, err := noRedirect(tg.client).Do(req)
 		if err != nil {
+			var opErr *net.OpError
+			retry = readOnly || (errors.As(err, &opErr) && opErr.Op == "dial") // not connected, so nothing was sent
 			return fmt.Errorf("failed to send request: %w", tg.redactToken(redactBotURLInErr(err)))
 		}
 		defer resp.Body.Close() //nolint gosec // we don't care about response body
 
 		if resp.StatusCode != http.StatusOK {
+			retry = readOnly || resp.StatusCode == http.StatusTooManyRequests // 429 comes before the message is taken
 			// the upstream controls this text, and a proxy standing in for the API can echo the
 			// request URI straight back into it. Redaction by URL shape would not catch that, so
 			// the token itself is scrubbed from whatever comes out

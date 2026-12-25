@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -555,6 +556,105 @@ func TestTelegramProcessUpdates_RequestOutcome(t *testing.T) {
 	}
 }
 
+// a second /start for the same token is being processed while the browser uses the token up
+func TestTelegramProcessUpdates_UsedTokenNotRestored(t *testing.T) {
+	const tok = "registered-token"
+	var th *TelegramHandler
+	login := func() int {
+		w := httptest.NewRecorder()
+		th.LoginHandler(w, httptest.NewRequest("GET", "/?token="+tok, http.NoBody))
+		return w.Code
+	}
+	starts := 0
+	var sent []string
+	m := &TelegramAPIMock{
+		AvatarFunc: func(context.Context, int) (string, error) {
+			if starts++; starts == 2 {
+				assert.Equal(t, http.StatusOK, login(), "confirmed by the first message")
+			}
+			return "", nil
+		},
+		SendFunc: func(_ context.Context, _ int, msg string) error {
+			sent = append(sent, msg)
+			return nil
+		},
+	}
+	th = &TelegramHandler{ProviderName: "telegram", Telegram: m, L: logger.NoOp, SuccessMsg: "ok", ErrorMsg: "failed",
+		TokenService: authtoken.NewService(authtoken.Opts{
+			SecretReader: authtoken.SecretFunc(func(string) (string, error) { return "secret", nil }), TokenDuration: time.Hour}),
+	}
+	th.requests.data = map[string]tgAuthRequest{tok: {expires: time.Now().Add(time.Hour)}}
+
+	updates := &wideUpdate{}
+	require.NoError(t, json.Unmarshal(fmt.Appendf(nil, getUpdatesResp, tok), updates))
+	th.processUpdates(t.Context(), updates)
+	th.processUpdates(t.Context(), updates)
+
+	assert.Equal(t, []string{"ok", "ok"}, sent)
+	assert.Equal(t, http.StatusNotFound, login(), "a token logs in once")
+}
+
+// waitingAvatarSaver holds every Put until all of them have started
+type waitingAvatarSaver struct{ started *sync.WaitGroup }
+
+func (s waitingAvatarSaver) Put(authtoken.User, *http.Client) (string, error) {
+	s.started.Done()
+	s.started.Wait()
+	return "", nil
+}
+
+func TestTelegramLoginHandler_SimultaneousCalls(t *testing.T) {
+	const tok = "confirmed-token"
+	var started, finished sync.WaitGroup
+	started.Add(2)
+	th := &TelegramHandler{ProviderName: "telegram", L: logger.NoOp, AvatarSaver: waitingAvatarSaver{&started},
+		TokenService: authtoken.NewService(authtoken.Opts{
+			SecretReader: authtoken.SecretFunc(func(string) (string, error) { return "secret", nil }), TokenDuration: time.Hour}),
+	}
+	th.requests.data = map[string]tgAuthRequest{
+		tok: {confirmed: true, expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
+	}
+
+	codes := make([]int, 2)
+	for i := range codes {
+		finished.Add(1)
+		go func() {
+			defer finished.Done()
+			w := httptest.NewRecorder()
+			th.LoginHandler(w, httptest.NewRequest("GET", "/?token="+tok, http.NoBody))
+			codes[i] = w.Code
+		}()
+	}
+	finished.Wait()
+	assert.ElementsMatch(t, []int{http.StatusOK, http.StatusNotFound}, codes, "one of the calls signs in")
+}
+
+func TestTelegramLoginHandler_RetryAfterFailedSet(t *testing.T) {
+	const tok = "confirmed-token"
+	fail := true
+	th := &TelegramHandler{ProviderName: "telegram", L: logger.NoOp,
+		TokenService: authtoken.NewService(authtoken.Opts{TokenDuration: time.Hour,
+			SecretReader: authtoken.SecretFunc(func(string) (string, error) {
+				if fail {
+					return "", errors.New("no secret")
+				}
+				return "secret", nil
+			})}),
+	}
+	th.requests.data = map[string]tgAuthRequest{
+		tok: {confirmed: true, expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
+	}
+	login := func() int {
+		w := httptest.NewRecorder()
+		th.LoginHandler(w, httptest.NewRequest("GET", "/?token="+tok, http.NoBody))
+		return w.Code
+	}
+	assert.Equal(t, http.StatusInternalServerError, login())
+	fail = false
+	assert.Equal(t, http.StatusOK, login(), "the token is not used up by a failed call")
+	assert.Equal(t, http.StatusNotFound, login())
+}
+
 func TestTelegramProcessUpdates_ChatIDAttribute(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -1087,6 +1187,61 @@ func TestTgAPI_Send(t *testing.T) {
 			assert.NoError(t, err)
 		})
 	}
+}
+
+// a message Telegram may have taken is not sent again, and everything else is tried up to three times
+func TestTgAPI_SendNotRepeatedOnLostAnswer(t *testing.T) {
+	dropConnection := func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if assert.NoError(t, err) {
+			_ = conn.Close()
+		}
+	}
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }
+	}
+	tbl := []struct {
+		name        string
+		answer      http.HandlerFunc
+		sends, gets int32 // attempts
+	}{
+		{name: "connection closed without an answer", answer: dropConnection, sends: 1, gets: 3},
+		{name: "answer is not JSON", answer: func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("oops")) }, sends: 1, gets: 3},
+		{name: "server error", answer: status(http.StatusBadGateway), sends: 1, gets: 3},
+		{name: "too many requests", answer: status(http.StatusTooManyRequests), sends: 3, gets: 3},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			tg, cleanup := prepareTgAPI(t, func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				wantMethod := http.MethodGet
+				if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+					wantMethod = http.MethodPost
+				}
+				assert.Equal(t, wantMethod, r.Method, r.URL.Path)
+				tt.answer(w, r)
+			})
+			defer cleanup()
+
+			require.Error(t, tg.Send(t.Context(), 123, "hello"))
+			assert.Equal(t, tt.sends, calls.Swap(0), "attempts to send a message")
+			_, err := tg.GetUpdates(t.Context())
+			require.Error(t, err)
+			assert.Equal(t, tt.gets, calls.Load(), "attempts to get updates")
+		})
+	}
+}
+
+func TestTgAPI_SendRepeatedWhenNotConnected(t *testing.T) {
+	var calls atomic.Int32
+	dialer := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		calls.Add(1)
+		return nil, &net.OpError{Op: "dial", Err: errors.New("connection refused")}
+	}}
+	tg := NewTelegramAPI("xxxsupersecretxxx", &http.Client{Transport: dialer})
+	require.Error(t, tg.Send(t.Context(), 123, "hello"))
+	assert.Equal(t, int32(3), calls.Load())
 }
 
 const profilePhotosResp = `{
