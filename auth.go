@@ -396,16 +396,19 @@ func (s *Service) Middleware() middleware.Authenticator {
 //	p.UserAttributes = provider.UserAttributes{"login": "github_login"}
 //	service.AddCustomHandler(provider.NewGithub(p))
 func (s *Service) ProviderParams(cid, csecret string) provider.Params {
-	return provider.Params{
+	p := provider.Params{
 		URL:                  s.opts.URL,
 		JwtService:           s.jwtService,
 		Issuer:               s.issuer,
-		AvatarSaver:          s.avatarProxy,
 		Cid:                  cid,
 		Csecret:              csecret,
 		L:                    s.logger,
 		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
 	}
+	if s.avatarProxy != nil { // a nil *avatar.Proxy in the interface field would pass a caller's nil check
+		p.AvatarSaver = s.avatarProxy
+	}
+	return p
 }
 
 // AddProviderWithUserAttributes adds provider with user attributes mapping
@@ -455,8 +458,9 @@ func (s *Service) addProvider(prov provider.Provider) {
 	s.authMiddleware.Providers = s.providers
 }
 
-// reProviderName matches the characters a URL path carries without escaping, the unreserved ones of
-// https://datatracker.ietf.org/doc/html/rfc3986#section-2.3
+// reProviderName allows only the unreserved characters of
+// https://datatracker.ietf.org/doc/html/rfc3986#section-2.3. reserved ones are rejected on purpose,
+// also those a URL path may carry unescaped, such as "+" and "@"
 var reProviderName = regexp.MustCompile(`^[a-zA-Z0-9._~-]+$`)
 
 func (s *Service) isValidProviderName(name string) bool {
