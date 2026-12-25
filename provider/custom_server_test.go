@@ -65,6 +65,46 @@ func TestCustomServer_Run_BadURLDoesNotDeadlockShutdown(t *testing.T) {
 	}
 }
 
+func TestCustomServer_ConcurrentTokenRequests(t *testing.T) {
+	c := NewCustomServer(initGoauth2Srv(t, "http://127.0.0.1"), CustomServerOpt{
+		L: logger.NoOp, URL: fmt.Sprintf("http://127.0.0.1:%d", freePort(t))})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	var handler http.Handler
+	require.Eventually(t, func() bool {
+		c.lock.Lock()
+		defer c.lock.Unlock()
+		if c.httpServer == nil {
+			return false
+		}
+		handler = c.httpServer.Handler
+		return true
+	}, 10*time.Second, 10*time.Millisecond)
+
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 20 {
+				req := httptest.NewRequest("POST", "/access_token", strings.NewReader("grant_type=authorization_code&code=x"))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				rr := httptest.NewRecorder()
+				handler.ServeHTTP(rr, req)
+				assert.NotEqual(t, http.StatusOK, rr.Code, "the code is not a valid one")
+			}
+		})
+	}
+	wg.Wait()
+}
+
 func TestCustomProvider(t *testing.T) {
 	router := http.NewServeMux()
 	authURL := serveLocal(t, router)
