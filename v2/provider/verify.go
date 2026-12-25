@@ -157,9 +157,9 @@ func confirmationKey(rawToken string) string {
 
 // scrubTokenFromRequest returns a shallow clone of r with the "token" query
 // parameter replaced by "<redacted>". rest.SendErrorJSON logs r.URL, and the
-// fail-closed branches in LoginHandler fire while the confirmation JWT is
-// still live (store didn't record consumption) -- a single log line equals
-// an unredeemed magic link without this scrub.
+// fail-closed branches in LoginHandler can fire while the confirmation JWT is
+// still live (the store may not have recorded consumption) -- a single log line
+// can equal an unredeemed magic link without this scrub.
 func scrubTokenFromRequest(r *http.Request) *http.Request {
 	if r == nil || r.URL == nil || r.URL.Query().Get("token") == "" {
 		return r
@@ -261,6 +261,12 @@ var ErrConfirmationStore = errors.New("confirmation token store unavailable")
 // when the caller passes the claims to TokenService.Set. sessionOnly makes its cookies session cookies, the token
 // expires as usual.
 //
+// ClaimsUpd has not run on the claims yet, Set applies it. To refuse a user by what ClaimsUpd sets, such as a
+// blocked mark, check the claims Set returns before any of the headers it wrote reach the browser.
+//
+// The session-only choice and the "from" address stored in the token are neither used nor returned. TokenService.Parse
+// gives both, but nothing has checked "from" against AllowedRedirectHosts.
+//
 // Consumption is final when ConfirmationStore is configured: the token is
 // marked used before any further side effects (avatar fetch, token issuance),
 // so a transient downstream failure burns the token and the user must request
@@ -308,8 +314,8 @@ func (e VerifyHandler) redeem(ctx context.Context, confirmation string, sessionO
 
 	alreadyUsed, err := e.markUsed(confirmation, confClaims)
 	if err != nil {
-		// fail-closed: a backend outage must not let attackers replay tokens. The store did NOT record
-		// consumption, so the token is still live
+		// fail-closed: a backend outage must not let attackers replay tokens. The store may have failed
+		// before or after recording the use, so the token can still be live
 		return token.Claims{}, "", &confirmationError{status: http.StatusForbidden, err: err,
 			details: "confirmation token store unavailable", kind: ErrConfirmationStore}
 	}
