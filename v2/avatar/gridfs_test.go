@@ -3,11 +3,13 @@ package avatar
 import (
 	"context"
 	"io"
+	"net"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/event"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/gridfs"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -38,7 +41,8 @@ func TestGridFS_PutAndGet(t *testing.T) {
 	assert.Equal(t, "some picture bin data", string(data))
 
 	_, _, err = p.Get("bad avatar")
-	assert.Error(t, err)
+	require.ErrorIs(t, err, gridfs.ErrFileNotFound)
+	assert.EqualError(t, err, "can't read avatar bad avatar: file with given parameters not found")
 	assert.Equal(t, "fddae9ce556712a6ece0e8951a6e7a05c51ed6bf", p.ID(avatar))
 	assert.Equal(t, "70c881d4a26984ddce795f6f71817c9cf4480e79", p.ID("aaaa"), "no data, encode avatar id")
 
@@ -175,11 +179,15 @@ func TestGridFS_ListIncomplete(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, l, 200)
 
-	timeout := p.timeout
-	p.timeout = time.Nanosecond // the next response can't be received
-	_, err = p.List()
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	p.timeout = timeout
+	monitored := prepMonitoredGFStore(t, &event.CommandMonitor{Succeeded: func(_ context.Context, e *event.CommandSucceededEvent) {
+		if e.CommandName == "find" {
+			cursors := bson.A{e.Reply.Lookup("cursor", "id").Int64()}
+			kill := bson.D{{Key: "killCursors", Value: "ava_fs.files"}, {Key: "cursors", Value: cursors}}
+			assert.NoError(t, p.db.RunCommand(context.Background(), kill).Err())
+		}
+	}})
+	_, err = monitored.List()
+	require.ErrorContains(t, err, "CursorNotFound")
 }
 
 // TestGridFS_PutConcurrent proves overlapping Put calls for the same user leave the avatar
@@ -262,6 +270,118 @@ func TestGridFS_RemoveOlderRevisions(t *testing.T) {
 	assert.Equal(t, []primitive.ObjectID{newest, middle}, left, "only the revision older than the kept one removed")
 }
 
+func TestGridFS_ReadTimeoutCoversServerSelection(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+
+	client, err := mongo.Connect(t.Context(), options.Client().ApplyURI("mongodb://"+addr).SetServerSelectionTimeout(3*time.Second))
+	require.NoError(t, err)
+	p := NewGridFS(client, "test", "ava_fs", 50*time.Millisecond)
+	defer p.Close()
+
+	quickly := func(read func()) {
+		t.Helper()
+		start := time.Now()
+		read()
+		assert.Less(t, time.Since(start), 2*time.Second)
+	}
+	quickly(func() {
+		_, _, err = p.Get("user.image")
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+	quickly(func() {
+		_, err = p.List()
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+	quickly(func() { assert.ErrorIs(t, p.Remove("user.image"), context.DeadlineExceeded) })
+	quickly(func() { assert.Equal(t, encodeID("user.image"), p.ID("user.image")) })
+}
+
+func TestGridFS_ReadLeavesNoCursorOpen(t *testing.T) {
+	if _, ok := os.LookupEnv("ENABLE_MONGO_TESTS"); !ok {
+		t.Skip("ENABLE_MONGO_TESTS env variable is not set")
+	}
+	p := prepGFStore(t)
+	defer p.Close()
+	avatar, err := p.Put("user1", strings.NewReader("newest picture"))
+	require.NoError(t, err)
+	older := make([]any, 200)
+	for i := range older {
+		older[i] = bson.M{"filename": avatar, "uploadDate": time.Unix(int64(i), 0)}
+	}
+	_, err = p.db.Collection("ava_fs.files").InsertMany(t.Context(), older)
+	require.NoError(t, err)
+
+	var opened, closed atomic.Int32
+	monitored := prepMonitoredGFStore(t, &event.CommandMonitor{Succeeded: func(_ context.Context, e *event.CommandSucceededEvent) {
+		if e.CommandName == "find" && e.Reply.Lookup("cursor", "id").Int64() != 0 {
+			opened.Add(1)
+		}
+		if e.CommandName == "killCursors" {
+			closed.Add(1)
+		}
+	}})
+
+	assert.Equal(t, hash([]byte("newest picture"), encodeID("user1")), monitored.ID(avatar))
+	assert.Equal(t, closed.Load(), opened.Load(), "cursors left open by ID")
+
+	rd, _, err := monitored.Get(avatar)
+	require.NoError(t, err)
+	data, err := io.ReadAll(rd)
+	require.NoError(t, err)
+	assert.Equal(t, "newest picture", string(data))
+	assert.Equal(t, closed.Load(), opened.Load(), "cursors left open by Get")
+}
+
+func TestGridFS_GetSharesDeadline(t *testing.T) {
+	if _, ok := os.LookupEnv("ENABLE_MONGO_TESTS"); !ok {
+		t.Skip("ENABLE_MONGO_TESTS env variable is not set")
+	}
+	p := prepGFStore(t)
+	defer p.Close()
+	avatar, err := p.Put("user1", strings.NewReader("some picture"))
+	require.NoError(t, err)
+
+	var deadlines []time.Time
+	monitored := prepMonitoredGFStore(t, &event.CommandMonitor{Started: func(ctx context.Context, e *event.CommandStartedEvent) {
+		if e.CommandName == "find" {
+			deadline, _ := ctx.Deadline()
+			deadlines = append(deadlines, deadline)
+		}
+	}})
+	_, _, err = monitored.Get(avatar)
+	require.NoError(t, err)
+	require.Len(t, deadlines, 3, "revision, file and chunks")
+	assert.False(t, deadlines[0].IsZero())
+	assert.Equal(t, deadlines[0], deadlines[1])
+	assert.Equal(t, deadlines[0], deadlines[2])
+}
+
+func TestGridFS_NoReadLimitWithoutTimeout(t *testing.T) {
+	if _, ok := os.LookupEnv("ENABLE_MONGO_TESTS"); !ok {
+		t.Skip("ENABLE_MONGO_TESTS env variable is not set")
+	}
+	p := prepGFStore(t)
+	defer p.Close()
+	unlimited := NewGridFS(p.client, "test", "ava_fs", 0)
+
+	avatar, err := unlimited.Put("user1", strings.NewReader("some picture"))
+	require.NoError(t, err)
+	rd, size, err := unlimited.Get(avatar)
+	require.NoError(t, err)
+	assert.Equal(t, 12, size)
+	data, err := io.ReadAll(rd)
+	require.NoError(t, err)
+	assert.Equal(t, "some picture", string(data))
+	assert.NotEqual(t, encodeID(avatar), unlimited.ID(avatar))
+	l, err := unlimited.List()
+	require.NoError(t, err)
+	assert.Equal(t, []string{avatar}, l)
+	require.NoError(t, unlimited.Remove(avatar))
+}
+
 // TestGridFS_ClosedStore covers the error paths of a store whose client is gone: the
 // lookups have to report the failure instead of pretending the avatar is missing.
 func TestGridFS_ClosedStore(t *testing.T) {
@@ -304,4 +424,12 @@ func prepGFStore(t *testing.T) *GridFS {
 	_ = client.Database("test").Collection("ava_fs.files").Drop(ctx)
 
 	return NewGridFS(client, "test", "ava_fs", time.Second)
+}
+
+func prepMonitoredGFStore(t *testing.T, monitor *event.CommandMonitor) *GridFS {
+	client, err := mongo.Connect(t.Context(), options.Client().ApplyURI("mongodb://localhost:27017").SetMonitor(monitor))
+	require.NoError(t, err)
+	p := NewGridFS(client, "test", "ava_fs", time.Second)
+	t.Cleanup(func() { assert.NoError(t, p.Close()) })
+	return p
 }
