@@ -571,6 +571,26 @@ func TestAvatar_resize(t *testing.T) {
 	}
 }
 
+func TestAvatar_resizeKeepsOnePixelOnShortSide(t *testing.T) {
+	p := Proxy{L: logger.NoOp}
+	cases := []struct{ w, h, wr, hr int }{
+		{1000, 1, 100, 1},
+		{1, 1000, 1, 100},
+	}
+	for _, c := range cases {
+		var src bytes.Buffer
+		require.NoError(t, jpeg.Encode(&src, image.NewRGBA(image.Rect(0, 0, c.w, c.h)), nil))
+
+		resized := p.resize(src.Bytes(), 100)
+		require.NotNil(t, resized, "%dx%d", c.w, c.h)
+		cfg, format, err := image.DecodeConfig(resized)
+		require.NoError(t, err, "%dx%d", c.w, c.h)
+		assert.Equal(t, "png", format, "%dx%d", c.w, c.h)
+		assert.Equal(t, c.wr, cfg.Width, "%dx%d", c.w, c.h)
+		assert.Equal(t, c.hr, cfg.Height, "%dx%d", c.w, c.h)
+	}
+}
+
 func TestGenerateAvatar_DiffersPerUser(t *testing.T) {
 	// the geometry assertions elsewhere accept a generator that ignores its user argument: a single
 	// fixed image decodes, is png, is 300x300 and is not uniform for every caller. The byte counts
