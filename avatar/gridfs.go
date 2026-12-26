@@ -200,7 +200,7 @@ func (gf *GridFS) List() (ids []string, err error) {
 		}
 		ids = append(ids, gfsFile.Filename)
 	}
-	return ids, nil
+	return ids, cursor.Err()
 }
 
 // Close gridfs store

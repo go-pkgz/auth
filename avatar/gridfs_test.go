@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -154,6 +155,31 @@ func TestGridFS_List(t *testing.T) {
 	data, err := io.ReadAll(r)
 	assert.NoError(t, err)
 	assert.Equal(t, "some picture bin data 3", string(data))
+}
+
+func TestGridFS_ListIncomplete(t *testing.T) {
+	if _, ok := os.LookupEnv("ENABLE_MONGO_TESTS"); !ok {
+		t.Skip("ENABLE_MONGO_TESTS env variable is not set")
+	}
+	p := prepGFStore(t)
+	defer p.Close()
+
+	files := make([]any, 200) // more than the first response of the server has, 101
+	for i := range files {
+		files[i] = bson.M{"filename": strconv.Itoa(i) + ".image"}
+	}
+	_, err := p.db.Collection("ava_fs.files").InsertMany(context.Background(), files)
+	require.NoError(t, err)
+
+	l, err := p.List()
+	require.NoError(t, err)
+	assert.Len(t, l, 200)
+
+	timeout := p.timeout
+	p.timeout = time.Nanosecond // the next response can't be received
+	_, err = p.List()
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	p.timeout = timeout
 }
 
 // TestGridFS_PutConcurrent proves overlapping Put calls for the same user leave the avatar
