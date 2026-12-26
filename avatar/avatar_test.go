@@ -9,6 +9,7 @@ import (
 	"hash/crc32"
 	"image"
 	"image/jpeg"
+	"image/png"
 	"io"
 	"log"
 	"math"
@@ -728,6 +729,44 @@ func TestAvatar_resizeRefusesJPEGWithManyScans(t *testing.T) {
 	assert.NotNil(t, p.resize(makeProgressiveJPEG(32), 8))
 	assert.Nil(t, p.resize(makeProgressiveJPEG(33), 8))
 	assert.NotNil(t, p.resize(makeProgressiveJPEG(33), 16), "saved as it is, without decoding")
+}
+
+func TestAvatar_resizeRefusesLongSide(t *testing.T) {
+	p := Proxy{L: logger.Std}
+	tests := []struct {
+		w, h, limit int
+		refused     bool
+	}{
+		{w: 1, h: 65535, limit: 100},
+		{w: 65535, h: 1, limit: 100},
+		{w: 1, h: 65536, limit: 100, refused: true},
+		{w: 65536, h: 1, limit: 100, refused: true},
+		{w: 1, h: 65536, limit: 0},
+		{w: 1, h: 65536, limit: 65536},
+	}
+	for _, tt := range tests {
+		t.Run(fmt.Sprintf("%dx%d limit %d", tt.w, tt.h, tt.limit), func(t *testing.T) {
+			var src bytes.Buffer
+			require.NoError(t, png.Encode(&src, image.NewGray(image.Rect(0, 0, tt.w, tt.h))))
+			assert.Equal(t, tt.refused, p.resize(src.Bytes(), tt.limit) == nil)
+		})
+	}
+}
+
+// an empty first frame passed the checks of the canvas size and caused a division by zero
+func TestAvatar_resizeRefusesEmptyGIFFrame(t *testing.T) {
+	p := Proxy{L: logger.Std}
+	for _, frame := range []string{"\x01\x00\x00\x00", "\x00\x00\x01\x00", "\x00\x00\x00\x00"} {
+		t.Run(fmt.Sprintf("%x", frame), func(t *testing.T) {
+			body := []byte("GIF89a\x10\x00\x10\x00\x80\x00\x00" + "\x00\x00\x00\xff\xff\xff" +
+				"\x2c\x00\x00\x00\x00" + frame + "\x00" + "\x02\x01\x2c\x00" + "\x3b")
+			img, _, err := image.Decode(bytes.NewReader(body))
+			require.NoError(t, err)
+			require.True(t, img.Bounds().Empty())
+			assert.Nil(t, p.resize(body, 8))
+			assert.NotNil(t, p.resize(body, 16), "saved as it is, without decoding")
+		})
+	}
 }
 
 func TestJPEGScans(t *testing.T) {
