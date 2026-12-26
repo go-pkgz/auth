@@ -41,7 +41,7 @@ func (fs *LocalFS) Put(userID string, reader io.Reader) (avatar string, err erro
 	avFile := path.Join(location, id+imgSfx)
 	data, err := io.ReadAll(reader) // before os.Create empties the file, the reader can fail or read the same file
 	if err != nil {
-		return "", fmt.Errorf("can't save file %s: %w", avFile, err)
+		return "", fmt.Errorf("can't read avatar for %s: %w", userID, err)
 	}
 	fh, err := os.Create(avFile) //nolint
 	if err != nil {
@@ -101,7 +101,14 @@ func (fs *LocalFS) Remove(avatar string) error {
 // List all avatars (ids) on local file system
 // note: id includes .image suffix
 func (fs *LocalFS) List() (ids []string, err error) {
-	err = filepath.Walk(fs.storePath,
+	root := fs.storePath
+	if root != "" { // EvalSymlinks turns an empty path into ".", the walk fails on it
+		// filepath.Walk doesn't enter a root that is a symlink. Clean goes first, as in the paths of Put and Get
+		if root, err = filepath.EvalSymlinks(path.Clean(root)); err != nil {
+			return nil, fmt.Errorf("can't list avatars: %w", err)
+		}
+	}
+	err = filepath.Walk(root,
 		func(_ string, info os.FileInfo, err error) error {
 			if err != nil {
 				return err

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -83,7 +84,7 @@ func TestAvatarStoreFS_PutKeepsPicture(t *testing.T) {
 
 	t.Run("failed reader", func(t *testing.T) {
 		_, err := p.Put("user1", io.MultiReader(strings.NewReader("new"), iotest.ErrReader(errors.New("read failed"))))
-		require.ErrorContains(t, err, "read failed")
+		require.EqualError(t, err, "can't read avatar for user1: read failed")
 		check(t)
 	})
 }
@@ -206,6 +207,35 @@ func TestAvatarStoreFS_List(t *testing.T) {
 	data, err := io.ReadAll(r)
 	assert.NoError(t, err)
 	assert.Equal(t, "some picture bin data 3", string(data))
+}
+
+func TestAvatarStoreFS_ListLinkedDirectory(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "avatars")
+	require.NoError(t, os.Symlink(t.TempDir(), link))
+
+	for _, storePath := range []string{link, link + "/../other"} {
+		t.Run(strings.TrimPrefix(storePath, dir), func(t *testing.T) {
+			src, dst := NewLocalFS(storePath), NewLocalFS(t.TempDir())
+			avatar, err := src.Put("user1", strings.NewReader("some picture bin data"))
+			require.NoError(t, err)
+
+			n, err := Migrate(dst, src)
+			require.NoError(t, err)
+			assert.Equal(t, 1, n)
+
+			l, err := dst.List()
+			require.NoError(t, err)
+			assert.Equal(t, []string{avatar}, l)
+		})
+	}
+}
+
+func TestAvatarStoreFS_ListFailed(t *testing.T) {
+	for _, storePath := range []string{"", filepath.Join(t.TempDir(), "missing")} {
+		_, err := NewLocalFS(storePath).List()
+		require.ErrorIs(t, err, os.ErrNotExist, "path %q", storePath)
+	}
 }
 
 func BenchmarkAvatarStoreFS_ID(b *testing.B) {
