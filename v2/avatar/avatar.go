@@ -44,6 +44,10 @@ const maxAvatarPixels = 16 * 1024 * 1024
 // picture for each of them. Encoders write about ten scans.
 const maxJPEGScans = 32
 
+// maxResizeSide caps each side of a picture that needs resizing. Scaling allocates memory for every source row and
+// column, so a 1x16777216 png takes a gigabyte even though it meets the pixel cap. A jpeg or gif side can't exceed it.
+const maxResizeSide = 65535
+
 // defaultIdenticonSize is the side, in pixels, of a generated identicon when Proxy.IdenticonSize is not set
 const defaultIdenticonSize = 300
 
@@ -297,9 +301,10 @@ func (p *Proxy) Handler(w http.ResponseWriter, r *http.Request) {
 // allocation), then either returns the original bytes verbatim (limit <= 0, or
 // dimensions already within limit) or fully decodes and re-encodes to PNG fitting
 // within limit px on the larger side. Returns nil for non-image input, for
-// dimensions exceeding maxAvatarPixels, and for a jpeg that needs resizing and has
-// more than maxJPEGScans scans. Caller must ensure body is within
-// maxAvatarFetchSize; a body over the cap is also refused defensively.
+// dimensions exceeding maxAvatarPixels, and for a picture that needs resizing and
+// has a side over maxResizeSide, more than maxJPEGScans jpeg scans or an empty
+// first gif frame. Caller must ensure body is within maxAvatarFetchSize; a body
+// over the cap is also refused defensively.
 func (p *Proxy) resize(body []byte, limit int) io.Reader {
 	if len(body) == 0 || int64(len(body)) > maxAvatarFetchSize {
 		p.Logf("[WARN] avatar resize(): refusing body of size %d (cap %d)", len(body), maxAvatarFetchSize)
@@ -330,6 +335,11 @@ func (p *Proxy) resize(body []byte, limit int) io.Reader {
 		return bytes.NewReader(body)
 	}
 
+	if cfg.Width > maxResizeSide || cfg.Height > maxResizeSide {
+		p.Logf("[WARN] avatar resize(): side of %dx%d exceeds safe limit for resizing", cfg.Width, cfg.Height)
+		return nil
+	}
+
 	if format == "jpeg" {
 		if scans := jpegScans(body); scans > maxJPEGScans {
 			p.Logf("[WARN] avatar resize(): jpeg with %d scans exceeds safe limit", scans)
@@ -341,6 +351,10 @@ func (p *Proxy) resize(body []byte, limit int) io.Reader {
 	src, _, err := image.Decode(bytes.NewReader(body))
 	if err != nil {
 		p.Logf("[WARN] avatar resize(): decode after dim-check failed, %s", err)
+		return nil
+	}
+	if src.Bounds().Empty() { // cfg has the size of the gif canvas, and the first frame can be empty
+		p.Logf("[WARN] avatar resize(): the first frame of the %dx%d image is empty", cfg.Width, cfg.Height)
 		return nil
 	}
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
