@@ -164,7 +164,7 @@ type TelegramAPI interface {
 
 // changed in tests
 var apiPollInterval = time.Second * 5        // interval to check updates from Telegram API and answer to users
-var expiredCleanupInterval = time.Minute * 5 // interval to check and clean up expired notification requests
+var expiredCleanupInterval = time.Minute * 5 // interval to check and clean up expired login requests
 
 // Run starts processing login requests sent in Telegram
 // Blocks caller

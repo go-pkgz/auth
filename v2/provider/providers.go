@@ -36,7 +36,7 @@ func NewGoogle(p Params) Oauth2Handler {
 				return token.User{} // the callback refuses a user without an id
 			}
 			userInfo := token.User{
-				// encode email with provider name to avoid collision if same id returned by other provider
+				// encode id with provider name to avoid collision if same id returned by other provider
 				ID:      "google_" + token.HashID(sha1.New(), id),
 				Name:    data.Value("name"),
 				Picture: data.Value("picture"),
@@ -148,7 +148,7 @@ func NewYandex(p Params) Oauth2Handler {
 		name:     "yandex",
 		endpoint: yandex.Endpoint,
 		scopes:   []string{},
-		// See https://tech.yandex.com/passport/doc/dg/reference/response-docpage/
+		// See https://yandex.com/dev/id/doc/en/user-information
 		infoURL: "https://login.yandex.ru/info?format=json",
 		mapUser: func(data UserData, _ []byte) token.User {
 			id := data.Value("id")
@@ -292,7 +292,6 @@ func NewMicrosoft(p Params) Oauth2Handler {
 		scopes:   []string{"User.Read"},
 		infoURL:  "https://graph.microsoft.com/v1.0/me",
 		// non-beta doesn't provide photo for consumers yet
-		// see https://github.com/microsoftgraph/microsoft-graph-docs/issues/3990
 		mapUser: func(data UserData, _ []byte) token.User {
 			id := data.Value("id")
 			if id == "" {

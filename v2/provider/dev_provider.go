@@ -39,7 +39,7 @@ type DevAuthServer struct {
 	lock       sync.Mutex
 }
 
-// Run oauth2 dev server on port devAuthPort
+// Run oauth2 dev server on Provider.Port, 8084 if not set
 func (d *DevAuthServer) Run(ctx context.Context) { // nolint (gocyclo)
 	if d.Provider.Port == 0 {
 		d.Provider.Port = defDevAuthPort

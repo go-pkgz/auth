@@ -557,8 +557,8 @@ func (s *Service) AddVerifProvider(name, msgTmpl string, sender provider.Sender)
 		store := s.opts.VerifConfirmationStore
 		// guard against a typed-nil VerifConfirmationStoreFunc: a non-nil
 		// interface wrapping a nil func would survive the != nil check below
-		// and silently disable replay protection (the handler-level guard
-		// at LoginHandler then normalizes it to nil).
+		// and silently disable replay protection (the guard in
+		// VerifyHandler.markUsed then treats it as no store).
 		if fn, ok := store.(provider.VerifConfirmationStoreFunc); ok && fn == nil {
 			store = nil
 		}

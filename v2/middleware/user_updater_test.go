@@ -34,7 +34,7 @@ func TestUserUpdate(t *testing.T) {
 
 	client := &http.Client{Timeout: 10 * time.Second}
 
-	// check everything works if there is no Trace/Auth/AdminOnly middleware
+	// check the user is updated behind the Trace middleware
 	req, err := http.NewRequest("GET", server.URL+"/trace", http.NoBody)
 	require.NoError(t, err)
 	req.Header.Add("X-JWT", testJwtValid)

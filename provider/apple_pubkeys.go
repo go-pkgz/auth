@@ -3,7 +3,7 @@ package provider
 // This is implementation need for fetch and parse Apple public key to verify the ID token signature.
 // Apple endpoint can return multiple keys, and the count of keys can vary over time.
 // From this set of keys, select the key with the matching key identifier (kid) to verify the signature of any JSON Web Token (JWT) issued by Apple.
-// For more details go to link https://developer.apple.com/documentation/sign_in_with_apple/fetch_apple_s_public_key_for_verifying_token_signature
+// For more details go to link https://developer.apple.com/documentation/signinwithapplerestapi/fetch-apple%27s-public-key-for-verifying-token-signature
 
 import (
 	"context"

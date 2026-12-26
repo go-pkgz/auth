@@ -410,9 +410,6 @@ func TestAppleHandler_LoginHandler(t *testing.T) {
 
 }
 
-// TestAppleHandler_LoginHandler_RejectsWrongIssuer is the regression-style
-// integration test: drives the full LoginHandler exchange flow with a token
-// signed by the test JWK but carrying iss other than https://appleid.apple.com.
 // TestAppleHandler_LoginHandlerSessionOnly proves the session flag set on the login
 // request survives the callback, which used to hardcode a persistent cookie.
 func TestAppleHandler_LoginHandlerSessionOnly(t *testing.T) {
@@ -437,6 +434,9 @@ func TestAppleHandler_LoginHandlerSessionOnly(t *testing.T) {
 	assert.Equal(t, 0, jwtCookie.MaxAge, "session-only cookie expected")
 }
 
+// TestAppleHandler_LoginHandler_RejectsWrongIssuer is the regression-style
+// integration test: drives the full LoginHandler exchange flow with a token
+// signed by the test JWK but carrying iss other than https://appleid.apple.com.
 func TestAppleHandler_LoginHandler_RejectsWrongIssuer(t *testing.T) {
 	override := testIDTokenOverride{iss: "https://attacker.example.com"}
 	loginURL, _ := prepareAppleOauthTest(t, nil, override)

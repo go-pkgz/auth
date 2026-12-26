@@ -477,7 +477,6 @@ func (j *Service) cookiePair(tokenString, xsrfID string, partitioned bool) []*ht
 
 // checkAuds verifies if claims.Audience in the list of allowed by audReader
 func (j *Service) checkAuds(claims *Claims, audReader Audience) error {
-	// marshal the audience.
 	if audReader == nil { // lack of any allowed means any
 		return nil
 	}
@@ -507,10 +506,10 @@ type Secret interface {
 }
 
 // SecretFunc type is an adapter to allow the use of ordinary functions as Secret. If f is a function
-// with the appropriate signature, SecretFunc(f) is a Handler that calls f.
+// with the appropriate signature, SecretFunc(f) is a Secret that calls f.
 type SecretFunc func(aud string) (string, error)
 
-// Get calls f()
+// Get calls f(aud)
 func (f SecretFunc) Get(aud string) (string, error) {
 	return f(aud)
 }
@@ -521,7 +520,7 @@ type ClaimsUpdater interface {
 }
 
 // ClaimsUpdFunc type is an adapter to allow the use of ordinary functions as ClaimsUpdater. If f is a function
-// with the appropriate signature, ClaimsUpdFunc(f) is a Handler that calls f.
+// with the appropriate signature, ClaimsUpdFunc(f) is a ClaimsUpdater that calls f.
 type ClaimsUpdFunc func(claims Claims) Claims
 
 // Update calls f(claims).

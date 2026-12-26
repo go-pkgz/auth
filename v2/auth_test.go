@@ -1427,9 +1427,8 @@ func uniformImage(img image.Image) bool {
 }
 
 func TestNewService_PassesCookieOptionsToTokenService(t *testing.T) {
-	// the token.Opts literal in NewService has silently dropped a field twice, bd39e5e3 for
-	// SameSite and 59656e46 for XSRFIgnoreMethods, both in diffs shaped like this one: a
-	// re-indent plus one added key. Nothing failed either time, because nothing asserted the
+	// the token.Opts literal in NewService has silently missed a field twice, SameSite until
+	// bd39e5e3 and XSRFIgnoreMethods until 8734b991. Nothing failed either time, because nothing asserted the
 	// plumbing rather than the behavior
 	svc := NewService(Opts{
 		PartitionedCookies: true,

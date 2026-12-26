@@ -87,14 +87,16 @@ defect behind it, or two code paths differing with nothing visible differing, is
   documented parameter is a finding about the proposal, not about the code.
 - **`AllowedRedirectHosts` hardening is opt-in by design.** Nil keeps the legacy permissive `from`
   redirect; a non-nil getter turns host validation on. Nil is not a missing check.
-- **Verify-provider confirmation tokens are one-shot only when `VerifConfirmationStore` is set.** Nil
-  installs an in-memory store through `AddVerifProvider`, which is documented as single-instance only.
+- **Verify-provider confirmation tokens are one-shot within one `Service` by default, and across instances
+  only with a shared `VerifConfirmationStore`.** Nil installs an in-memory store through `AddVerifProvider`,
+  which is documented as single-instance only.
 - **Avatar handling is security-sensitive and its guards are load-bearing**: content-type validation,
   image dimension and size caps, bot-token URL redaction. Removing or weakening any of them in either
   module is a finding.
 - **Never log raw user profiles, mapped `token.User` values, JWTs, OAuth tokens, confirmation tokens, or
   credential-bearing URLs.** Redacted request copies go to `rest.SendErrorJSON`.
-- Provider constructors take a `Params` struct and return a value, not an error. Provider-specific fields
+- Provider constructors take a `Params` struct and return a value, not an error, except `NewApple`, which returns
+  an error as well. Provider-specific fields
   on that shared struct (`MicrosoftTenant`, `GithubNumericID`) are the established pattern.
 
 ## Testing notes
