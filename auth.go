@@ -2,6 +2,7 @@
 package auth
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -26,14 +27,11 @@ type Client struct {
 
 // Service provides higher level wrapper allowing to construct everything and get back token middleware
 type Service struct {
-	logger                logger.L
 	opts                  Opts
 	jwtService            *token.Service
 	providers             []provider.Service
 	authMiddleware        middleware.Authenticator
 	avatarProxy           *avatar.Proxy
-	issuer                string
-	useGravatar           bool
 	verifConfirmStore     provider.VerifConfirmationStore
 	verifConfirmStoreOnce sync.Once
 }
@@ -133,26 +131,8 @@ type Opts struct {
 
 // NewService initializes everything
 func NewService(opts Opts) (res *Service) {
-
-	res = &Service{
-		opts:   opts,
-		logger: opts.Logger,
-		authMiddleware: middleware.Authenticator{
-			Validator:        opts.Validator,
-			AdminPasswd:      opts.AdminPasswd,
-			BasicAuthChecker: opts.BasicAuthChecker,
-			RefreshCache:     opts.RefreshCache,
-		},
-		issuer:      opts.Issuer,
-		useGravatar: opts.UseGravatar,
-	}
-
-	if opts.Issuer == "" {
-		res.issuer = "go-pkgz/auth"
-	}
-
 	if opts.Logger == nil {
-		res.logger = logger.NoOp
+		opts.Logger = logger.NoOp
 	}
 
 	jwtService := token.NewService(token.Opts{
@@ -172,18 +152,19 @@ func NewService(opts Opts) (res *Service) {
 		SendJWTHeader:      opts.SendJWTHeader,
 		JWTQuery:           opts.JWTQuery,
 		DisableJWTQuery:    opts.DisableJWTQuery,
-		Issuer:             res.issuer,
+		Issuer:             opts.Issuer,
 		AudienceReader:     opts.AudienceReader,
 		AudSecrets:         opts.AudSecrets,
 		SameSite:           opts.SameSiteCookie,
 		PartitionedCookies: opts.PartitionedCookies,
 	})
+	opts.Issuer = jwtService.Issuer // providers keep the initial issuer even if the caller changes TokenService().Issuer
 
 	if opts.SecretReader == nil {
 		jwtService.SecretReader = token.SecretFunc(func(string) (string, error) {
 			return "", fmt.Errorf("secrets reader not available")
 		})
-		res.logger.Logf("[WARN] no secret reader defined")
+		opts.Logger.Logf("[WARN] no secret reader defined")
 	}
 
 	if opts.PartitionedCookies && !opts.SecureCookies {
@@ -191,24 +172,30 @@ func NewService(opts Opts) (res *Service) {
 		// calls Valid, so the header goes out, browsers drop both cookies, Set returns no error
 		// and the login silently produces no session. Warn rather than force: overriding an
 		// explicit SecureCookies: false on a published field would be worse
-		res.logger.Logf("[WARN] PartitionedCookies requires SecureCookies, browsers will reject the cookie")
+		opts.Logger.Logf("[WARN] PartitionedCookies requires SecureCookies, browsers will reject the cookie")
 	}
 
-	res.jwtService = jwtService
-	res.authMiddleware.JWTService = jwtService
-	res.authMiddleware.L = res.logger
+	res = &Service{
+		opts:       opts,
+		jwtService: jwtService,
+		authMiddleware: middleware.Authenticator{
+			L:                opts.Logger,
+			JWTService:       jwtService,
+			Validator:        opts.Validator,
+			AdminPasswd:      opts.AdminPasswd,
+			BasicAuthChecker: opts.BasicAuthChecker,
+			RefreshCache:     opts.RefreshCache,
+		},
+	}
 
 	if opts.AvatarStore != nil {
 		res.avatarProxy = &avatar.Proxy{
 			Store:         opts.AvatarStore,
 			URL:           opts.URL,
-			RoutePath:     opts.AvatarRoutePath,
+			RoutePath:     cmp.Or(opts.AvatarRoutePath, "/avatar"),
 			ResizeLimit:   opts.AvatarResizeLimit,
 			IdenticonSize: opts.AvatarIdenticonSize,
-			L:             res.logger,
-		}
-		if res.avatarProxy.RoutePath == "" {
-			res.avatarProxy.RoutePath = "/avatar"
+			L:             opts.Logger,
 		}
 	}
 
@@ -332,30 +319,23 @@ func (s *Service) routeUnder(r *http.Request) (provName, action string, ok bool)
 	if !strings.HasPrefix(routePath, "/") {
 		routePath = "/" + routePath
 	}
-	prefix := strings.Split(strings.TrimSuffix(routePath, "/"), "/")
+	prefix := strings.TrimSuffix(routePath, "/") + "/"
 	escaped := r.URL.EscapedPath()
 	if r.URL.RawPath != "" && r.URL.RawPath != escaped {
 		return "", "", false
 	}
-	elems := strings.Split(escaped, "/")
-	if len(elems) <= len(prefix) || len(elems) > len(prefix)+2 {
+	route, ok := strings.CutPrefix(escaped, prefix)
+	if !ok || route == "" || strings.Contains(route, "%") {
 		return "", "", false
 	}
-	for i, want := range prefix { // as written, so "/%61uth" is not "/auth"
-		if elems[i] != want {
-			return "", "", false
-		}
+	provName, action, found := strings.Cut(route, "/")
+	if !found {
+		return "", route, true
 	}
-	route := elems[len(prefix):]
-	for _, elem := range route {
-		if elem == "" || strings.Contains(elem, "%") {
-			return "", "", false
-		}
+	if provName == "" || action == "" || strings.Contains(action, "/") {
+		return "", "", false
 	}
-	if len(route) == 1 {
-		return "", route[0], true
-	}
-	return route[0], route[1], true
+	return provName, action, true
 }
 
 // isRegistered reports whether a provider of that name is registered
@@ -399,10 +379,10 @@ func (s *Service) ProviderParams(cid, csecret string) provider.Params {
 	p := provider.Params{
 		URL:                  s.opts.URL,
 		JwtService:           s.jwtService,
-		Issuer:               s.issuer,
+		Issuer:               s.opts.Issuer,
 		Cid:                  cid,
 		Csecret:              csecret,
-		L:                    s.logger,
+		L:                    s.opts.Logger,
 		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
 	}
 	if s.avatarProxy != nil { // a nil *avatar.Proxy in the interface field would pass a caller's nil check
@@ -443,7 +423,7 @@ func (s *Service) addProviderByName(name string, p provider.Params) {
 		prov = provider.NewDev(p)
 	default:
 		// apple, telegram and custom providers have their own registration methods
-		s.logger.Logf("[ERROR] unknown provider %q, nothing registered", name)
+		s.opts.Logger.Logf("[ERROR] unknown provider %q, nothing registered", name)
 		return
 	}
 
@@ -465,11 +445,11 @@ var reProviderName = regexp.MustCompile(`^[a-zA-Z0-9._~-]+$`)
 
 func (s *Service) isValidProviderName(name string) bool {
 	if strings.TrimSpace(name) == "" {
-		s.logger.Logf("[ERROR] provider has been ignored because its name is empty")
+		s.opts.Logger.Logf("[ERROR] provider has been ignored because its name is empty")
 		return false
 	}
 	if !reProviderName.MatchString(name) {
-		s.logger.Logf("[ERROR] provider has been ignored because its name contains forbidden characters: '%s'", name)
+		s.opts.Logger.Logf("[ERROR] provider has been ignored because its name contains forbidden characters: '%s'", name)
 		return false
 	}
 	return true
@@ -537,9 +517,9 @@ func (s *Service) AddDirectProvider(name string, credChecker provider.CredChecke
 // it doesn't do any handshake and uses provided credChecker to verify user and password from the request
 func (s *Service) AddDirectProviderWithUserIDFunc(name string, credChecker provider.CredChecker, ufn provider.UserIDFunc) {
 	dh := provider.DirectHandler{
-		L:            s.logger,
+		L:            s.opts.Logger,
 		ProviderName: name,
-		Issuer:       s.issuer,
+		Issuer:       s.opts.Issuer,
 		TokenService: s.jwtService,
 		CredChecker:  credChecker,
 		AvatarSaver:  s.avatarProxy,
@@ -566,14 +546,14 @@ func (s *Service) AddVerifProvider(name, msgTmpl string, sender provider.Sender)
 		s.verifConfirmStore = provider.NewInMemoryVerifStore()
 	})
 	dh := provider.VerifyHandler{
-		L:                    s.logger,
+		L:                    s.opts.Logger,
 		ProviderName:         name,
-		Issuer:               s.issuer,
+		Issuer:               s.opts.Issuer,
 		TokenService:         s.jwtService,
 		AvatarSaver:          s.avatarProxy,
 		Sender:               sender,
 		Template:             msgTmpl,
-		UseGravatar:          s.useGravatar,
+		UseGravatar:          s.opts.UseGravatar,
 		URL:                  s.opts.URL,
 		AllowedRedirectHosts: s.opts.AllowedRedirectHosts,
 		ConfirmationStore:    s.verifConfirmStore,
@@ -593,7 +573,7 @@ func (s *Service) DevAuth() (*provider.DevAuthServer, error) {
 		return nil, fmt.Errorf("dev provider not registered: %w", err)
 	}
 	// make and start dev auth server
-	return &provider.DevAuthServer{Provider: p.Provider.(provider.Oauth2Handler), L: s.logger}, nil
+	return &provider.DevAuthServer{Provider: p.Provider.(provider.Oauth2Handler), L: s.opts.Logger}, nil
 }
 
 // Provider gets provider by name

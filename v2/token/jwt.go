@@ -2,6 +2,7 @@
 package token
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -46,11 +47,10 @@ type AuthProvider struct {
 
 const (
 	// default names for cookies and headers
-	defaultJWTCookieName   = "JWT"
-	defaultJWTCookieDomain = ""
-	defaultJWTHeaderKey    = "X-JWT"
-	defaultXSRFCookieName  = "XSRF-TOKEN"
-	defaultXSRFHeaderKey   = "X-XSRF-TOKEN"
+	defaultJWTCookieName  = "JWT"
+	defaultJWTHeaderKey   = "X-JWT"
+	defaultXSRFCookieName = "XSRF-TOKEN"
+	defaultXSRFHeaderKey  = "X-XSRF-TOKEN"
 
 	defaultIssuer = "go-pkgz/auth"
 
@@ -58,10 +58,6 @@ const (
 	defaultCookieDuration = time.Hour * 24 * 31
 
 	defaultTokenQuery = "token"
-)
-
-var (
-	defaultXSRFIgnoreMethods = []string{}
 )
 
 // Opts holds constructor params
@@ -111,35 +107,18 @@ type Opts struct {
 
 // NewService makes JWT service
 func NewService(opts Opts) *Service {
-	res := Service{Opts: opts}
-
-	setDefault := func(fld *string, def string) {
-		if *fld == "" {
-			*fld = def
-		}
-	}
-
-	setDefault(&res.JWTCookieName, defaultJWTCookieName)
-	setDefault(&res.JWTHeaderKey, defaultJWTHeaderKey)
-	setDefault(&res.XSRFCookieName, defaultXSRFCookieName)
-	setDefault(&res.XSRFHeaderKey, defaultXSRFHeaderKey)
-	setDefault(&res.JWTQuery, defaultTokenQuery)
-	setDefault(&res.Issuer, defaultIssuer)
-	setDefault(&res.JWTCookieDomain, defaultJWTCookieDomain)
-
+	opts.JWTCookieName = cmp.Or(opts.JWTCookieName, defaultJWTCookieName)
+	opts.JWTHeaderKey = cmp.Or(opts.JWTHeaderKey, defaultJWTHeaderKey)
+	opts.XSRFCookieName = cmp.Or(opts.XSRFCookieName, defaultXSRFCookieName)
+	opts.XSRFHeaderKey = cmp.Or(opts.XSRFHeaderKey, defaultXSRFHeaderKey)
+	opts.JWTQuery = cmp.Or(opts.JWTQuery, defaultTokenQuery)
+	opts.Issuer = cmp.Or(opts.Issuer, defaultIssuer)
+	opts.TokenDuration = cmp.Or(opts.TokenDuration, defaultTokenDuration)
+	opts.CookieDuration = cmp.Or(opts.CookieDuration, defaultCookieDuration)
 	if opts.XSRFIgnoreMethods == nil {
-		res.XSRFIgnoreMethods = defaultXSRFIgnoreMethods
+		opts.XSRFIgnoreMethods = []string{}
 	}
-
-	if opts.TokenDuration == 0 {
-		res.TokenDuration = defaultTokenDuration
-	}
-
-	if opts.CookieDuration == 0 {
-		res.CookieDuration = defaultCookieDuration
-	}
-
-	return &res
+	return &Service{Opts: opts}
 }
 
 // Token makes token with claims

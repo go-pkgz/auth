@@ -228,6 +228,26 @@ func TestService_ProviderParams(t *testing.T) {
 	assert.Equal(t, withID, registered("github"))
 }
 
+func TestService_ProviderIssuer(t *testing.T) {
+	svc := NewService(Opts{URL: "http://127.0.0.1", Issuer: "app"})
+	require.Equal(t, "app", svc.TokenService().Issuer)
+	svc.TokenService().Issuer = "other"
+
+	svc.AddProvider("google", "cid", "csecret")
+	svc.AddDirectProvider("direct", nil)
+	svc.AddVerifProvider("email", "", nil)
+
+	p, err := svc.Provider("google")
+	require.NoError(t, err)
+	assert.Equal(t, "app", p.Provider.(provider.Oauth2Handler).Issuer)
+	p, err = svc.Provider("direct")
+	require.NoError(t, err)
+	assert.Equal(t, "app", p.Provider.(provider.DirectHandler).Issuer)
+	p, err = svc.Provider("email")
+	require.NoError(t, err)
+	assert.Equal(t, "app", p.Provider.(provider.VerifyHandler).Issuer)
+}
+
 func TestService_ProviderParamsWithoutAvatarStore(t *testing.T) {
 	svc := NewService(Opts{URL: "http://127.0.0.1:8089"})
 	saver := svc.ProviderParams("cid", "csecret").AvatarSaver
@@ -448,6 +468,24 @@ func TestNewServiceAvatarIdenticonSize(t *testing.T) {
 	svc := NewService(Opts{AvatarStore: avatar.NewNoOp(), AvatarIdenticonSize: 48})
 	require.NotNil(t, svc.avatarProxy)
 	assert.Equal(t, 48, svc.avatarProxy.IdenticonSize, "Opts.AvatarIdenticonSize has to reach the avatar proxy")
+	assert.Equal(t, "/avatar", svc.avatarProxy.RoutePath, "the default path")
+}
+
+func TestNewServiceWithoutSecretReader(t *testing.T) {
+	var log strings.Builder
+	svc := NewService(Opts{Logger: logger.Func(func(format string, args ...any) { fmt.Fprintf(&log, format, args...) })})
+	assert.Equal(t, "[WARN] no secret reader defined", log.String())
+	_, err := svc.TokenService().SecretReader.Get("aud")
+	assert.EqualError(t, err, "secrets reader not available")
+}
+
+func TestHandlersPathWithoutSlash(t *testing.T) {
+	h, _ := NewService(Opts{}).Handlers()
+	req := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	req.URL.Path = "list"
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
 func TestAddCustomProviderAvatarSaver(t *testing.T) {
@@ -833,6 +871,8 @@ func TestHandlersAuthRoutePathServedPaths(t *testing.T) {
 		{"/auth/github/callback", true},
 		{"/auth/github/logout", true},
 		{"/auth/email/logout", true},
+		{"/authx/list", false},
+		{"/authemail/login", false},
 		{"/auth/x/email/login", false},
 		{"/auth/1/2/email/login", false},
 		{"/auth/x%2Femail/login", false},
@@ -843,6 +883,10 @@ func TestHandlersAuthRoutePathServedPaths(t *testing.T) {
 		{"/auth/email/status", false},
 		{"/auth/email/user", false},
 		{"/auth/github/list", false},
+		{"/auth//list", false},
+		{"/auth//user", false},
+		{"/auth//status", false},
+		{"/auth//logout", false},
 		{"/auth/login", false},
 		{"/auth/callback", false},
 		{"/auth/email/login/", false},

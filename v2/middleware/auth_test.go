@@ -1418,11 +1418,9 @@ func TestAdminRequired(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 201, resp.StatusCode, "valid token user, admin")
 
-	t.Cleanup(func() { adminUser.SetAdmin(true) })
-	adminUser.SetAdmin(false)
 	req, err = http.NewRequest("GET", server.URL+"/auth", http.NoBody)
 	require.NoError(t, err)
-	req.SetBasicAuth("admin", "123456")
+	req.Header.Set("X-JWT", testJwtValid)
 	resp, err = client.Do(req)
 	require.NoError(t, err)
 	assert.Equal(t, 403, resp.StatusCode, "valid token user, not admin")
@@ -1679,16 +1677,11 @@ func TestAdminOnlyWithCustomErrorHandler(t *testing.T) {
 	})
 
 	t.Run("custom handler called when not admin", func(t *testing.T) {
-		// make user non-admin for this test
-		originalAdmin := adminUser.Attributes["admin"]
-		adminUser.SetAdmin(false)
-		defer func() { adminUser.Attributes["admin"] = originalAdmin }()
-
 		capturedErr = nil
 		capturedStatusCode = 0
 		req, err := http.NewRequest("GET", server.URL+"/admin", http.NoBody)
 		require.NoError(t, err)
-		req.SetBasicAuth("admin", "123456")
+		req.Header.Set("X-JWT", testJwtValid)
 
 		resp, err := client.Do(req)
 		require.NoError(t, err)
@@ -1701,9 +1694,6 @@ func TestAdminOnlyWithCustomErrorHandler(t *testing.T) {
 	})
 
 	t.Run("admin access bypasses error handler", func(t *testing.T) {
-		// ensure admin is set
-		adminUser.SetAdmin(true)
-
 		capturedErr = nil
 		capturedStatusCode = 0
 		req, err := http.NewRequest("GET", server.URL+"/admin", http.NoBody)

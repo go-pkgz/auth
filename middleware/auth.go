@@ -58,15 +58,6 @@ type TokenService interface {
 // so a role or a copied attribute changed by UpdateUser before them is lost: put such changes in the function itself.
 type BasicAuthFunc func(user, passwd string) (ok bool, userInfo token.User, err error)
 
-// adminUser sets claims for an optional basic auth
-var adminUser = token.User{
-	ID:   "admin",
-	Name: "admin",
-	Attributes: map[string]any{
-		"admin": true,
-	},
-}
-
 // Auth middleware adds auth from session and populates user info
 func (a *Authenticator) Auth(next http.Handler) http.Handler {
 	return a.auth(true)(next)
@@ -228,12 +219,9 @@ func (a *Authenticator) refreshExpiredToken(w http.ResponseWriter, claims token.
 		}
 	}
 	// the headers as Set left them, as if it had written to w
-	for k := range w.Header() {
-		if _, ok := hw.header[k]; !ok {
-			delete(w.Header(), k)
-		}
-	}
-	maps.Copy(w.Header(), hw.header)
+	dst := w.Header()
+	clear(dst)
+	maps.Copy(dst, hw.header)
 
 	if a.RefreshCache != nil {
 		a.RefreshCache.Set(tkn, stored)
@@ -389,16 +377,15 @@ func (a *Authenticator) AdminOnly(next http.Handler) http.Handler {
 // adminAttrsKey is the context key of the admin's attribute map
 type adminAttrsKey struct{}
 
-// withAdminUser returns the request with adminUser in its context. Each request has its own attribute map.
+// withAdminUser gives each request its own admin attributes.
 // AdminOnly and RBAC run auth again, so the map stays with the request to keep what UpdateUser changed in it.
 func withAdminUser(r *http.Request) *http.Request {
 	attrs, ok := r.Context().Value(adminAttrsKey{}).(map[string]any)
+	user := token.User{ID: "admin", Name: "admin", Attributes: attrs}
 	if !ok {
-		attrs = maps.Clone(adminUser.Attributes)
-		r = r.WithContext(context.WithValue(r.Context(), adminAttrsKey{}, attrs))
+		user.SetAdmin(true)
+		r = r.WithContext(context.WithValue(r.Context(), adminAttrsKey{}, user.Attributes))
 	}
-	user := adminUser
-	user.Attributes = attrs
 	return token.SetUserInfo(r, user)
 }
 
@@ -435,18 +422,13 @@ func (a *Authenticator) RBAC(roles ...string) func(http.Handler) http.Handler {
 				return
 			}
 
-			var matched bool
 			for _, role := range roles {
 				if strings.EqualFold(role, user.Role) {
-					matched = true
-					break
+					h.ServeHTTP(w, r)
+					return
 				}
 			}
-			if !matched {
-				http.Error(w, "Access denied", http.StatusForbidden)
-				return
-			}
-			h.ServeHTTP(w, r)
+			http.Error(w, "Access denied", http.StatusForbidden)
 		}
 		return a.auth(true)(http.HandlerFunc(fn)) // enforce auth
 	}
