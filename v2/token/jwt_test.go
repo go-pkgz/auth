@@ -52,12 +52,14 @@ func mockKeyStore(aud string) (string, error) {
 func TestJWT_NewDefault(t *testing.T) {
 	j := NewService(Opts{})
 	assert.Equal(t, defaultJWTCookieName, j.JWTCookieName)
-	assert.Equal(t, defaultJWTCookieDomain, j.JWTCookieDomain)
+	assert.Equal(t, "", j.JWTCookieDomain)
 	assert.Equal(t, defaultJWTHeaderKey, j.JWTHeaderKey)
 	assert.Equal(t, defaultXSRFCookieName, j.XSRFCookieName)
 	assert.Equal(t, defaultXSRFHeaderKey, j.XSRFHeaderKey)
-	assert.Equal(t, defaultXSRFIgnoreMethods, j.XSRFIgnoreMethods)
+	assert.Equal(t, []string{}, j.XSRFIgnoreMethods)
 	assert.Equal(t, defaultIssuer, j.Issuer)
+	assert.Equal(t, 15*time.Minute, j.TokenDuration)
+	assert.Equal(t, 31*24*time.Hour, j.CookieDuration)
 }
 
 func TestJWT_NewNotDefault(t *testing.T) {
@@ -74,6 +76,23 @@ func TestJWT_NewNotDefault(t *testing.T) {
 	assert.Equal(t, xsrfCustomIgnoreMethods, j.XSRFIgnoreMethods)
 	assert.Equal(t, "i1", j.Issuer)
 	assert.Equal(t, "blah.com", j.JWTCookieDomain)
+}
+
+func TestJWT_ParseWithoutSecretReader(t *testing.T) {
+	_, err := NewService(Opts{}).Parse(testJwtValid)
+	assert.EqualError(t, err, "secret reader not defined")
+}
+
+func TestJWT_NewPreservesNegativeDurationsAndEmptyMethods(t *testing.T) {
+	j := NewService(Opts{
+		TokenDuration:     -time.Minute,
+		CookieDuration:    -time.Hour,
+		XSRFIgnoreMethods: make([]string, 0, 1),
+	})
+	assert.Equal(t, -time.Minute, j.TokenDuration)
+	assert.Equal(t, -time.Hour, j.CookieDuration)
+	assert.Equal(t, []string{}, j.XSRFIgnoreMethods)
+	assert.Equal(t, 1, cap(j.XSRFIgnoreMethods), "keep the empty slice supplied by the caller")
 }
 
 func TestJWT_Token(t *testing.T) {
