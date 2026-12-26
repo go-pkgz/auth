@@ -326,9 +326,9 @@ func (p *Proxy) resize(body []byte, limit int) io.Reader {
 		return nil
 	}
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()
-	newW, newH := w*limit/h, limit
+	newW, newH := max(w*limit/h, 1), limit
 	if w > h {
-		newW, newH = limit, h*limit/w
+		newW, newH = limit, max(h*limit/w, 1)
 	}
 	m := image.NewRGBA(image.Rect(0, 0, newW, newH))
 	// slower than `draw.ApproxBiLinear.Scale()` but better quality.
