@@ -172,37 +172,28 @@ func validateTelegramBaseURL(baseURL string) (*neturl.URL, error) {
 // GetUpdates fetches incoming updates
 func (tg *tgAPI) GetUpdates(ctx context.Context) (*telegramUpdate, error) {
 	var result telegramUpdate
-	err := fetchUpdates(ctx, tg, &result, func(r *telegramUpdate) []int {
-		ids := make([]int, len(r.Result))
-		for i, u := range r.Result {
-			ids[i] = u.UpdateID
-		}
-		return ids
-	})
-	if err != nil {
+	if err := tg.fetchUpdates(ctx, &result); err != nil {
 		return nil, err
+	}
+	for _, u := range result.Result {
+		tg.advanceOffset(u.UpdateID)
 	}
 	return &result, nil
 }
 
 func (tg *tgAPI) getUpdates64(ctx context.Context) (*wideUpdate, error) {
 	var result wideUpdate
-	err := fetchUpdates(ctx, tg, &result, func(r *wideUpdate) []int {
-		ids := make([]int, len(r.Result))
-		for i, u := range r.Result {
-			ids[i] = u.UpdateID
-		}
-		return ids
-	})
-	if err != nil {
+	if err := tg.fetchUpdates(ctx, &result); err != nil {
 		return nil, err
+	}
+	for _, u := range result.Result {
+		tg.advanceOffset(u.UpdateID)
 	}
 	return &result, nil
 }
 
-// fetchUpdates gets the updates after the last one seen into result, and moves the offset past the updates
-// updateIDs reports
-func fetchUpdates[T any](ctx context.Context, tg *tgAPI, result *T, updateIDs func(*T) []int) error {
+// fetchUpdates decodes the next batch into a telegramUpdate or wideUpdate.
+func (tg *tgAPI) fetchUpdates(ctx context.Context, result any) error {
 	url := `getUpdates?allowed_updates=["message"]`
 	if tg.updateOffset != 0 {
 		url += fmt.Sprintf("&offset=%d", tg.updateOffset)
@@ -210,12 +201,13 @@ func fetchUpdates[T any](ctx context.Context, tg *tgAPI, result *T, updateIDs fu
 	if err := tg.request(ctx, url, result); err != nil {
 		return fmt.Errorf("failed to fetch updates: %w", err)
 	}
-	for _, id := range updateIDs(result) {
-		if id >= tg.updateOffset {
-			tg.updateOffset = id + 1
-		}
-	}
 	return nil
+}
+
+func (tg *tgAPI) advanceOffset(id int) {
+	if id >= tg.updateOffset {
+		tg.updateOffset = id + 1
+	}
 }
 
 // Send sends a message to telegram peer

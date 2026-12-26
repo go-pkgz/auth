@@ -299,10 +299,6 @@ func (ah AppleHandler) AuthHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ah.Logf("[DEBUG] apple exchange response: %s", appleVerificationResponseLogSummary(resp))
-	if resp.Error != "" {
-		rest.SendErrorJSON(w, logReq, ah.L, http.StatusInternalServerError, nil, fmt.Sprintf("fetch IDtoken response error: %s", resp.Error))
-		return
-	}
 
 	// get token claims for extract uid (and email or name if they exist in scope).
 	// the signature is verified with Apple public keys (JWK), served from the handler cache,

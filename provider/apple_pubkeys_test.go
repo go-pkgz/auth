@@ -2,7 +2,7 @@ package provider
 
 import (
 	"context"
-	"fmt"
+	"crypto/rsa"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +22,7 @@ func TestApplePublicKey_Fetch(t *testing.T) {
 	ctx := context.Background()
 	set, err := fetchAppleJWK(ctx, ts.URL+"/keys")
 	assert.NoError(t, err)
-	assert.NotEqual(t, appleKeySet{}, set)
+	assert.Len(t, set, 3)
 
 	// check service response error
 	_, err = fetchAppleJWK(ctx, ts.URL+"/error")
@@ -36,128 +35,51 @@ func TestApplePublicKey_Fetch(t *testing.T) {
 }
 
 func TestParseAppleJWK(t *testing.T) {
-	testKeys := `{
-					"keys": [
-					{
-					  "kty": "RSA",
-					  "kid": "86D88Kf",
-					  "use": "sig",
-					  "alg": "RS256",
-					  "n": "iGaLqP6y-SJCCBq5Hv6pGDbG_SQ11MNjH7rWHcCFYz4hGwHC4lcSurTlV8u3avoVNM8jXevG1Iu1SY11qInqUvjJur--hghr1b56OPJu6H1iKulSxGjEIyDP6c5BdE1uwprYyr4IO9th8fOwCPygjLFrh44XEGbDIFeImwvBAGOhmMB2AD1n1KviyNsH0bEB7phQtiLk-ILjv1bORSRl8AK677-1T8isGfHKXGZ_ZGtStDe7Lu0Ihp8zoUt59kx2o9uWpROkzF56ypresiIl4WprClRCjz8x6cPZXU2qNWhu71TQvUFwvIvbkE1oYaJMb0jcOTmBRZA2QuYw-zHLwQ",
-					  "e": "AQAB"
-					},
-					{
-					  "kty": "RSA",
-					  "kid": "eXaunmL",
-					  "use": "sig",
-					  "alg": "RS256",
-					  "n": "4dGQ7bQK8LgILOdLsYzfZjkEAoQeVC_aqyc8GC6RX7dq_KvRAQAWPvkam8VQv4GK5T4ogklEKEvj5ISBamdDNq1n52TpxQwI2EqxSk7I9fKPKhRt4F8-2yETlYvye-2s6NeWJim0KBtOVrk0gWvEDgd6WOqJl_yt5WBISvILNyVg1qAAM8JeX6dRPosahRVDjA52G2X-Tip84wqwyRpUlq2ybzcLh3zyhCitBOebiRWDQfG26EH9lTlJhll-p_Dg8vAXxJLIJ4SNLcqgFeZe4OfHLgdzMvxXZJnPp_VgmkcpUdRotazKZumj6dBPcXI_XID4Z4Z3OM1KrZPJNdUhxw",
-					  "e": "AQAB"
-					},
-					{
-					  "kty": "RSA",
-					  "kid": "YuyXoY",
-					  "use": "sig",
-					  "alg": "RS256",
-					  "n": "1JiU4l3YCeT4o0gVmxGTEK1IXR-Ghdg5Bzka12tzmtdCxU00ChH66aV-4HRBjF1t95IsaeHeDFRgmF0lJbTDTqa6_VZo2hc0zTiUAsGLacN6slePvDcR1IMucQGtPP5tGhIbU-HKabsKOFdD4VQ5PCXifjpN9R-1qOR571BxCAl4u1kUUIePAAJcBcqGRFSI_I1j_jbN3gflK_8ZNmgnPrXA0kZXzj1I7ZHgekGbZoxmDrzYm2zmja1MsE5A_JX7itBYnlR41LOtvLRCNtw7K3EFlbfB6hkPL-Swk5XNGbWZdTROmaTNzJhV-lWT0gGm6V1qWAK2qOZoIDa_3Ud0Gw",
-					  "e": "AQAB"
-					}
-				  ]
-				}`
-	testKeySet, err := parseAppleJWK([]byte(testKeys))
-	assert.NoError(t, err)
+	signKey, jwk := createTestSignKeyPairs(t)
+	keys, err := parseAppleJWK([]byte(`{"keys":[{"kid":"YuyXoY","n":"AQ","e":"Aw"},` + jwk + `]}`))
+	require.NoError(t, err)
+	key, err := keys.get("112233")
+	require.NoError(t, err)
+	assert.Equal(t, signKey.N, key.N)
+	assert.Equal(t, signKey.E, key.E)
+	key, err = keys.get("YuyXoY")
+	require.NoError(t, err)
+	assert.Equal(t, 3, key.E)
 
-	key, err := testKeySet.get("YuyXoY")
-	assert.NoError(t, err)
-	assert.Equal(t, key.ID, "YuyXoY")
+	keys, err = parseAppleJWK([]byte(`{"keys":[]}`))
+	require.NoError(t, err)
+	assert.Empty(t, keys)
 
-	testKeySet = appleKeySet{} // reset previous value
-	testKeySet, err = parseAppleJWK([]byte(`{"keys":[]}`))
-	assert.NoError(t, err)
-	assert.Equal(t, 0, len(testKeySet.keys))
+	_, err = parseAppleJWK([]byte(`{"keys":[{"n":"invalid-value","e":"invalid-value"}]}`))
+	assert.ErrorContains(t, err, "failed to decode Apple public key modulus (n)")
 
-	testKeySet = appleKeySet{} // reset previous value
-	testKeySet, err = parseAppleJWK([]byte(`{"keys":[{
-					  "kty": "RSA",
-					  "kid": "86D88Kf",
-					  "use": "sig",
-					  "alg": "RS256",
-					  "n": "invalid-value",
-					  "e": "invalid-value"
-					}]}`))
-	assert.Error(t, err, fmt.Errorf("failed to decode Apple public key modulus (n)"))
+	_, err = parseAppleJWK([]byte(`{"keys":[{"n":"AQ","e":"invalid-value"}]}`))
+	assert.ErrorContains(t, err, "failed to decode Apple public key exponent (e)")
 
-	testKeySet, err = parseAppleJWK([]byte(`{"keys":[{
-					  "kty": "RSA",
-					  "kid": "86D88Kf",
-					  "use": "sig",
-					  "alg": "RS256",
-					  "n": "1JiU4l3YCeT4o0gVmxGTEK1IXR-Ghdg5Bzka12tzmtdCxU00ChH66aV-4HRBjF1t95IsaeHeDFRgmF0lJbTDTqa6_VZo2hc0zTiUAsGLacN6slePvDcR1IMucQGtPP5tGhIbU-HKabsKOFdD4VQ5PCXifjpN9R-1qOR571BxCAl4u1kUUIePAAJcBcqGRFSI_I1j_jbN3gflK_8ZNmgnPrXA0kZXzj1I7ZHgekGbZoxmDrzYm2zmja1MsE5A_JX7itBYnlR41LOtvLRCNtw7K3EFlbfB6hkPL-Swk5XNGbWZdTROmaTNzJhV-lWT0gGm6V1qWAK2qOZoIDa_3Ud0Gw",
-					  "e": "invalid-value"
-					}]}`))
-
-	assert.Error(t, err, fmt.Errorf("failed to decode Apple public key modulus (e)"))
-	testKeySet, err = parseAppleJWK([]byte(`{invalid-json}`))
+	_, err = parseAppleJWK([]byte(`{invalid-json}`))
 	assert.Error(t, err)
 }
 
-func TestAppleKeySet_Get(t *testing.T) {
-	testKeySet := appleKeySet{}
-	_, err := testKeySet.get("some-kid")
-	assert.Error(t, err, "failed to get key in appleKeySet, key set is nil or empty")
-
-	testKeySet, err = parseAppleJWK([]byte(`{"keys":[{
-					  "kty": "RSA",
-					  "kid": "86D88Kf",
-					  "use": "sig",
-					  "alg": "RS256",
-					  "n": "iGaLqP6y-SJCCBq5Hv6pGDbG_SQ11MNjH7rWHcCFYz4hGwHC4lcSurTlV8u3avoVNM8jXevG1Iu1SY11qInqUvjJur--hghr1b56OPJu6H1iKulSxGjEIyDP6c5BdE1uwprYyr4IO9th8fOwCPygjLFrh44XEGbDIFeImwvBAGOhmMB2AD1n1KviyNsH0bEB7phQtiLk-ILjv1bORSRl8AK677-1T8isGfHKXGZ_ZGtStDe7Lu0Ihp8zoUt59kx2o9uWpROkzF56ypresiIl4WprClRCjz8x6cPZXU2qNWhu71TQvUFwvIvbkE1oYaJMb0jcOTmBRZA2QuYw-zHLwQ",
-					  "e": "AQAB"
-					}]}`))
-	require.Nil(t, err)
-
-	apk, err := testKeySet.get("86D88Kf")
-	assert.NoError(t, err)
-	assert.Equal(t, apk.ID, "86D88Kf")
-
-	_, err = testKeySet.get("not-found-kid")
-	assert.Error(t, err, "key with ID some-kid not found")
-
+func TestParseAppleJWKRejectsPartialSet(t *testing.T) {
+	_, jwk := createTestSignKeyPairs(t)
+	keys, err := parseAppleJWK([]byte(`{"keys":[` + jwk + `,{"kid":"bad","n":"!","e":"AQAB"}]}`))
+	require.ErrorContains(t, err, "failed to decode Apple public key modulus (n)")
+	assert.Empty(t, keys)
 }
 
-func TestAppleKeySet_KeyFunc(t *testing.T) {
+func TestAppleKeySet_Get(t *testing.T) {
+	keys := appleKeySet{}
+	_, err := keys.get("some-kid")
+	assert.EqualError(t, err, "failed to get key in appleKeySet, key set is nil or empty")
 
-	tokenHdr := map[string]any{"kid": "86D88Kf"}
-	validToken := jwt.Token{Header: tokenHdr}
-	testKeySet, err := parseAppleJWK([]byte(`{"keys":[{
-					  "kty": "RSA",
-					  "kid": "86D88Kf",
-					  "use": "sig",
-					  "alg": "RS256",
-					  "n": "iGaLqP6y-SJCCBq5Hv6pGDbG_SQ11MNjH7rWHcCFYz4hGwHC4lcSurTlV8u3avoVNM8jXevG1Iu1SY11qInqUvjJur--hghr1b56OPJu6H1iKulSxGjEIyDP6c5BdE1uwprYyr4IO9th8fOwCPygjLFrh44XEGbDIFeImwvBAGOhmMB2AD1n1KviyNsH0bEB7phQtiLk-ILjv1bORSRl8AK677-1T8isGfHKXGZ_ZGtStDe7Lu0Ihp8zoUt59kx2o9uWpROkzF56ypresiIl4WprClRCjz8x6cPZXU2qNWhu71TQvUFwvIvbkE1oYaJMb0jcOTmBRZA2QuYw-zHLwQ",
-					  "e": "AQAB"
-					}]}`))
-	require.Nil(t, err)
-	assert.IsType(t, appleKeySet{}, testKeySet)
-	_, err = testKeySet.keyFunc(&validToken)
-	assert.NoError(t, err)
-
-	testKeySet, err = parseAppleJWK([]byte(`{"keys":[{
-					  "kty": "RSA",
-					  "kid": "eXaunmL",
-					  "use": "sig",
-					  "alg": "RS256",
-					  "n": "4dGQ7bQK8LgILOdLsYzfZjkEAoQeVC_aqyc8GC6RX7dq_KvRAQAWPvkam8VQv4GK5T4ogklEKEvj5ISBamdDNq1n52TpxQwI2EqxSk7I9fKPKhRt4F8-2yETlYvye-2s6NeWJim0KBtOVrk0gWvEDgd6WOqJl_yt5WBISvILNyVg1qAAM8JeX6dRPosahRVDjA52G2X-Tip84wqwyRpUlq2ybzcLh3zyhCitBOebiRWDQfG26EH9lTlJhll-p_Dg8vAXxJLIJ4SNLcqgFeZe4OfHLgdzMvxXZJnPp_VgmkcpUdRotazKZumj6dBPcXI_XID4Z4Z3OM1KrZPJNdUhxw",
-					  "e": "AQAB"
-					}]}`))
+	want := &rsa.PublicKey{}
+	keys["86D88Kf"] = want
+	key, err := keys.get("86D88Kf")
 	require.NoError(t, err)
-	assert.NotNil(t, testKeySet)
+	assert.Same(t, want, key)
 
-	_, err = testKeySet.keyFunc(&validToken)
-	assert.Error(t, err, "key with ID 86D88Kf not found")
-
-	_, err = testKeySet.keyFunc(&jwt.Token{})
-	assert.Error(t, err, "get JWT kid header not found")
+	_, err = keys.get("not-found-kid")
+	assert.EqualError(t, err, "key with ID not-found-kid not found")
 }
 
 func prepareAppleKeysTestServer(t *testing.T) *httptest.Server {

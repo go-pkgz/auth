@@ -229,21 +229,37 @@ func TestGridFS_RemoveOlderRevisions(t *testing.T) {
 	bucket, err := gridfs.NewBucket(p.db, &options.BucketOptions{Name: &p.bucketName})
 	require.NoError(t, err)
 
-	name := "concurrent.image"
-	contents := []string{"oldest", "middle", "newest"}
-	ids := make([]primitive.ObjectID, 0, len(contents))
-	for _, data := range contents {
-		id, e := bucket.UploadFromStream(name, strings.NewReader(data),
-			&options.UploadOptions{Metadata: bson.M{"hash": data}})
+	const name = "concurrent.image"
+	// the oldest upload has the largest ID, the other two share an upload date
+	oldest, middle, newest := primitive.ObjectID{3}, primitive.ObjectID{1}, primitive.ObjectID{2}
+	for _, rev := range []struct {
+		id   primitive.ObjectID
+		data string
+		date time.Time
+	}{
+		{oldest, "oldest", time.Unix(1, 0)},
+		{middle, "middle", time.Unix(2, 0)},
+		{newest, "newest", time.Unix(2, 0)},
+	} {
+		err = bucket.UploadFromStreamWithID(rev.id, name, strings.NewReader(rev.data),
+			&options.UploadOptions{Metadata: bson.M{"hash": rev.data}})
+		require.NoError(t, err)
+		update := bson.M{"$set": bson.M{"uploadDate": rev.date}}
+		res, e := bucket.GetFilesCollection().UpdateOne(t.Context(), bson.M{"_id": rev.id}, update)
 		require.NoError(t, e)
-		ids = append(ids, id)
-		time.Sleep(5 * time.Millisecond) // uploadDate has millisecond resolution
+		require.Equal(t, int64(1), res.MatchedCount)
 	}
 
-	require.NoError(t, p.removeOlderRevisions(bucket, name, ids[1]))
+	assert.Equal(t, "newest", p.ID(name))
+	require.NoError(t, p.removeOlderRevisions(bucket, name, primitive.NilObjectID))
+	ids, err := p.revisionIDs(bucket, name)
+	require.NoError(t, err)
+	require.Equal(t, []primitive.ObjectID{newest, middle, oldest}, ids, "nothing removed when the kept revision is missing")
+
+	require.NoError(t, p.removeOlderRevisions(bucket, name, middle))
 	left, err := p.revisionIDs(bucket, name)
 	require.NoError(t, err)
-	assert.Equal(t, []primitive.ObjectID{ids[2], ids[1]}, left, "only the revision older than the kept one removed")
+	assert.Equal(t, []primitive.ObjectID{newest, middle}, left, "only the revision older than the kept one removed")
 }
 
 // TestGridFS_ClosedStore covers the error paths of a store whose client is gone: the

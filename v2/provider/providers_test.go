@@ -324,7 +324,7 @@ func TestProviders_NewPatreonUserAttributes(t *testing.T) {
 		UserAttributes: UserAttributes{"email": "email_attr", "id": "patreon_id", "vanity": "vanity_attr", "unknown": "unknown_attr"}})
 
 	body := []byte(`{"data":{"attributes":{"email":"corgi@example.com","full_name":"Corgi The Dev","vanity":null},` +
-		`"id":"0000000","type":"user"},"links":{"self":"https://www.patreon.com/api/oauth2/v2/user/0000000"}}`)
+		`"id":"0000000","type":"user","vanity":"outer"},"links":{"self":"https://www.patreon.com/api/oauth2/v2/user/0000000"}}`)
 	udata := UserData{}
 	require.NoError(t, json.Unmarshal(body, &udata))
 
@@ -332,8 +332,8 @@ func TestProviders_NewPatreonUserAttributes(t *testing.T) {
 	assert.Equal(t, "Corgi The Dev", user.Name)
 	assert.Equal(t, "corgi@example.com", user.StrAttr("email_attr"), "key inside data.attributes")
 	assert.Equal(t, "0000000", user.StrAttr("patreon_id"), "key inside data")
-	assert.Empty(t, user.StrAttr("vanity_attr"), "null value")
-	assert.Empty(t, user.StrAttr("unknown_attr"), "missing key")
+	assert.Equal(t, "", user.Attributes["vanity_attr"], "null in data.attributes takes precedence over data")
+	assert.Equal(t, "", user.Attributes["unknown_attr"], "a missing field still sets an empty attribute")
 }
 
 // distinct Patreon accounts must produce distinct local user IDs.

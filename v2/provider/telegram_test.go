@@ -546,12 +546,13 @@ func TestTelegramProcessUpdates_RequestOutcome(t *testing.T) {
 
 			assert.Equal(t, []string{tt.sent}, sent)
 			got := th.requests.data[tok]
-			assert.Equal(t, tt.confirmed, got.confirmed)
-			if tt.confirmed {
-				require.NotNil(t, got.user)
-				assert.Equal(t, "Joe", got.user.Name)
-				assert.Empty(t, got.user.Picture)
+			if !tt.confirmed {
+				assert.Nil(t, got.user)
+				return
 			}
+			require.NotNil(t, got.user)
+			assert.Equal(t, "Joe", got.user.Name)
+			assert.Empty(t, got.user.Picture)
 		})
 	}
 }
@@ -579,7 +580,7 @@ func TestTelegramProcessUpdates_IgnoreToken(t *testing.T) {
 		th.processUpdates(context.Background(), updates)
 		assert.Equal(t, tt.sent, sent, tt.token)
 	}
-	assert.True(t, th.requests.data["login"].confirmed)
+	assert.NotNil(t, th.requests.data["login"].user)
 }
 
 // a second /start for the same token is being processed while the browser uses the token up
@@ -641,7 +642,7 @@ func TestTelegramLoginHandler_SimultaneousCalls(t *testing.T) {
 				return claims
 			})}),
 	}
-	th.requests.data = map[string]tgAuthRequest{tok: {confirmed: true, expires: time.Now().Add(time.Hour),
+	th.requests.data = map[string]tgAuthRequest{tok: {expires: time.Now().Add(time.Hour),
 		user: &authtoken.User{ID: "telegram_1", Name: "user", Attributes: map[string]any{"chat_id": "1"}}},
 	}
 
@@ -755,7 +756,7 @@ func TestTelegramProcessUpdates_RequireCode(t *testing.T) {
 			AvatarFunc: func(context.Context, int) (string, error) { return "", nil },
 			SendFunc:   func(_ context.Context, _ int, msg string) error { sent = append(sent, msg); return nil },
 		})
-		th.requests.data[tok] = tgAuthRequest{expires: time.Now().Add(time.Hour), confirmed: true, code: "first",
+		th.requests.data[tok] = tgAuthRequest{expires: time.Now().Add(time.Hour), code: "first",
 			user: &authtoken.User{ID: "telegram_other"}}
 		require.NoError(t, th.ProcessUpdate(t.Context(), fmt.Sprintf(getUpdatesResp, tok)))
 		require.Len(t, sent, 1)
@@ -800,7 +801,7 @@ func TestTelegramLoginHandler_RetryAfterFailedSet(t *testing.T) {
 			})}),
 	}
 	th.requests.data = map[string]tgAuthRequest{
-		tok: {confirmed: true, expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
+		tok: {expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
 	}
 	login := func() int {
 		w := httptest.NewRecorder()
@@ -834,7 +835,7 @@ func TestTelegramLoginHandler_ErrorsKeepTokenOutOfLog(t *testing.T) {
 					SecretReader: authtoken.SecretFunc(func(string) (string, error) { return "secret", tt.secretErr })}),
 			}
 			th.requests.data = map[string]tgAuthRequest{
-				tok: {confirmed: true, code: "123456", expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
+				tok: {code: "123456", expires: time.Now().Add(time.Hour), user: &authtoken.User{ID: "telegram_1", Name: "user"}},
 			}
 			w := httptest.NewRecorder()
 			th.LoginHandler(w, httptest.NewRequest("GET", "/?code=123456&token="+tok, http.NoBody))
@@ -1230,13 +1231,8 @@ func TestTelegram_TokenVerification(t *testing.T) {
 	assert.EqualError(t, err, "request is not verified yet")
 
 	// confirm request
-	authRequest, ok := tg.requests.data["token"]
-	assert.True(t, ok)
-	authRequest.confirmed = true
-	authRequest.user = &authtoken.User{
-		Name: "telegram user name",
-	}
-	tg.requests.data["token"] = authRequest
+	_, ok := tg.requests.confirm("token", &authtoken.User{Name: "telegram user name"}, "")
+	require.True(t, ok)
 
 	// successful check
 	tgID, err = tg.checkToken("token")
@@ -1375,6 +1371,65 @@ func TestTgAPI_GetUpdates(t *testing.T) {
 	// send request with offset
 	_, err = tg.GetUpdates(context.Background())
 	assert.NoError(t, err)
+}
+
+func TestTelegramAPI_UpdateOffset(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		wide   bool
+		chatID int64
+	}{
+		{name: "public API", chatID: 313131313},
+		{name: "handler polling", wide: true, chatID: 9007199254740001},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var body, wantOffset string
+			client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				assert.Equal(t, wantOffset, r.URL.Query().Get("offset"))
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+			})}
+			api := NewTelegramAPI("test", client)
+			th := TelegramHandler{Telegram: api}
+			poll := func() (*wideUpdate, error) {
+				if tt.wide {
+					return th.getUpdates(t.Context())
+				}
+				updates, err := api.GetUpdates(t.Context())
+				if err != nil {
+					return nil, err
+				}
+				return updates.wide(), nil
+			}
+
+			body = fmt.Sprintf(`{"result":[{"update_id":9,"message":{"chat":{"id":%d}}},{"update_id":12},{"update_id":12},{"update_id":10}]}`, tt.chatID)
+			updates, err := poll()
+			require.NoError(t, err)
+			require.Len(t, updates.Result, 4)
+			assert.Equal(t, tt.chatID, updates.Result[0].Message.Chat.ID)
+
+			wantOffset = "13"
+			body = `{"result":[]}`
+			_, err = poll()
+			require.NoError(t, err)
+
+			// a partially decoded batch must not advance the offset
+			body = `{"result":[{"update_id":14},{"update_id":"bad"}]}`
+			_, err = poll()
+			require.Error(t, err)
+
+			body = `{"result":[{"update_id":9}]}`
+			_, err = poll()
+			require.NoError(t, err)
+
+			body = `{"result":[{"update_id":13}]}`
+			_, err = poll()
+			require.NoError(t, err)
+
+			wantOffset = "14"
+			_, err = poll()
+			require.NoError(t, err)
+		})
+	}
 }
 
 const sendMessageResp = `{
