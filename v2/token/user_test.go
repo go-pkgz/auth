@@ -61,8 +61,7 @@ func TestUser_Attrs(t *testing.T) {
 	u.SetBoolAttr("k1", false)
 	v = u.BoolAttr("k1")
 	assert.False(t, v)
-	err := u.StrAttr("k1")
-	assert.NotNil(t, err)
+	assert.Equal(t, "", u.StrAttr("k1"))
 
 	u.SetStrAttr("k2", "v2")
 	vs := u.StrAttr("k2")
@@ -135,19 +134,11 @@ func TestUser_GetUserInfo(t *testing.T) {
 }
 
 func TestUser_MustGetUserInfo(t *testing.T) {
-	defer func() {
-		if r := recover(); r != nil {
-			t.Log("recovered from panic")
-		}
-	}()
-
 	r, err := http.NewRequest("GET", "http://blah.com", http.NoBody)
 	assert.NoError(t, err)
-	_ = MustGetUserInfo(r)
-	assert.Fail(t, "should panic")
+	assert.Panics(t, func() { MustGetUserInfo(r) })
 
-	r = SetUserInfo(r, User{Name: "test", ID: "id"})
-	u := MustGetUserInfo(r)
-	assert.NoError(t, err)
-	assert.Equal(t, User{Name: "test", ID: "id"}, u)
+	user := User{Name: "test", ID: "id"}
+	r = SetUserInfo(r, user)
+	assert.Equal(t, user, MustGetUserInfo(r))
 }

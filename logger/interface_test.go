@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"log"
-	"os"
 	"strings"
 	"testing"
 
@@ -26,8 +25,8 @@ func TestLogger(t *testing.T) {
 
 func TestStd(t *testing.T) {
 	buff := bytes.NewBufferString("")
+	defer log.SetOutput(log.Writer())
 	log.SetOutput(buff)
-	defer log.SetOutput(os.Stdout)
 
 	Std.Logf("blah %s %d something", "str", 123)
 	assert.True(t, strings.HasSuffix(buff.String(), "blah str 123 something\n"), buff.String())
@@ -35,8 +34,8 @@ func TestStd(t *testing.T) {
 
 func TestNoOp(t *testing.T) {
 	buff := bytes.NewBufferString("")
+	defer log.SetOutput(log.Writer())
 	log.SetOutput(buff)
-	defer log.SetOutput(os.Stdout)
 
 	NoOp.Logf("blah %s %d something", "str", 123)
 	assert.Equal(t, "", buff.String())

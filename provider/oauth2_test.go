@@ -531,75 +531,22 @@ func TestOauth2LoginRejectsFailedUserInfo(t *testing.T) {
 
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
-			loginLn, loginURL := listenLocal(t)
-			authLn, authURL := listenLocal(t)
-			prov := Oauth2Handler{
-				name: "mock",
-				endpoint: oauth2.Endpoint{
-					AuthURL:  authURL + "/login/oauth/authorize",
-					TokenURL: authURL + "/login/oauth/access_token",
-				},
-				scopes:  []string{"user:email"},
-				infoURL: authURL + "/user",
-				mapUser: func(data UserData, _ []byte) token.User {
-					return token.User{ID: "mock_" + data.Value("id"), Name: data.Value("name")}
-				},
+			var logBuf strings.Builder
+			mockProv := func(p Params) Oauth2Handler {
+				p.L = logger.Func(log.New(&logBuf, "", 0).Printf)
+				return initOauth2Handler(p, Oauth2Handler{
+					name:   "mock",
+					scopes: []string{"user:email"},
+					mapUser: func(data UserData, _ []byte) token.User {
+						return token.User{ID: "mock_" + data.Value("id"), Name: data.Value("name")}
+					},
+				})
 			}
 
-			var logMu sync.Mutex
-			logBuf := strings.Builder{}
-			captureLog := logger.Func(func(format string, args ...any) {
-				logMu.Lock()
-				defer logMu.Unlock()
-				fmt.Fprintf(&logBuf, format, args...)
-			})
-
-			jwtService := token.NewService(token.Opts{SecretReader: token.SecretFunc(mockKeyStore), SecureCookies: false,
-				TokenDuration: time.Hour, CookieDuration: days31})
-			prov = initOauth2Handler(Params{URL: "url", Cid: "cid", Csecret: "csecret", JwtService: jwtService,
-				Issuer: "remark42", AvatarSaver: &mockAvatarSaver{}, L: captureLog}, prov)
-			svc := Service{Provider: prov}
-
-			ts := &http.Server{Handler: http.HandlerFunc(svc.Handler)} //nolint:gosec
-			oauth := &http.Server{                                     //nolint:gosec
-				Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-					switch {
-					case strings.HasPrefix(r.URL.Path, "/login/oauth/authorize"):
-						w.Header().Add("Location", fmt.Sprintf("%s/callback?code=g0ZGZmNjVmOWI&state=%s",
-							loginURL, r.URL.Query().Get("state")))
-						w.WriteHeader(302)
-					case strings.HasPrefix(r.URL.Path, "/login/oauth/access_token"):
-						w.Header().Set("Content-Type", "application/json; charset=utf-8")
-						_, err := w.Write([]byte(`{"access_token":"MTQ0NjJkZmQ5OTM2NDE1ZTZjNGZmZjI3","token_type":"bearer"}`))
-						assert.NoError(t, err)
-					case strings.HasPrefix(r.URL.Path, "/user"):
-						w.WriteHeader(tt.status)
-						_, err := w.Write([]byte(tt.body))
-						assert.NoError(t, err)
-					default:
-						t.Fatalf("unexpected oauth request %s %s", r.Method, r.URL)
-					}
-				}),
-			}
-
-			startServer(t, authLn, oauth)
-			startServer(t, loginLn, ts)
-
-			jar, err := cookiejar.New(nil)
-			require.NoError(t, err)
-			client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
-
-			resp, err := client.Get(loginURL + "/login?site=remark")
-			require.NoError(t, err)
-			defer func() { assert.NoError(t, resp.Body.Close()) }()
-			body, err := io.ReadAll(resp.Body)
-			assert.NoError(t, err)
-
-			assert.Equal(t, tt.wantCode, resp.StatusCode, "login must fail, got body %s", string(body))
-			assert.NotContains(t, string(body), "mock_", "no user may be mapped from a failed user info response")
-			assert.Empty(t, resp.Cookies(), "no auth cookie on failed login")
-			logMu.Lock()
-			defer logMu.Unlock()
+			res := oauth2LoginWithUserInfo(t, mockProv, tt.status, tt.body)
+			assert.Equal(t, tt.wantCode, res.status, "login must fail, got body %s", res.body)
+			assert.NotContains(t, res.body, "mock_", "no user may be mapped from a failed user info response")
+			assert.Empty(t, res.cookies, "no auth cookie on failed login")
 			assert.Contains(t, logBuf.String(), tt.wantLog)
 		})
 	}
@@ -669,61 +616,25 @@ func TestOauth2CallbackStopsWithRequest(t *testing.T) {
 }
 
 func TestOauth2LoginRejectsEmptyUserID(t *testing.T) {
-	// a user mapped without an id would be the same user for everyone mapped that way
-	login := httptest.NewUnstartedServer(nil)
-	defer login.Close()
-	loginURL := "http://" + login.Listener.Addr().String()
-
-	oauth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/login/oauth/authorize"):
-			http.Redirect(w, r, loginURL+"/callback?code=g0ZGZmNjVmOWI&state="+url.QueryEscape(r.URL.Query().Get("state")),
-				http.StatusFound)
-		case strings.HasPrefix(r.URL.Path, "/login/oauth/access_token"):
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			_, err := w.Write([]byte(`{"access_token":"MTQ0NjJkZmQ5OTM2NDE1ZTZjNGZmZjI3","token_type":"bearer"}`))
-			assert.NoError(t, err)
-		case strings.HasPrefix(r.URL.Path, "/user"):
-			// a successful answer with a name and no identity field
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			_, err := w.Write([]byte(`{"name":"blah"}`))
-			assert.NoError(t, err)
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer oauth.Close()
-
-	prov := Oauth2Handler{
-		name: "mock",
-		endpoint: oauth2.Endpoint{
-			AuthURL:  oauth.URL + "/login/oauth/authorize",
-			TokenURL: oauth.URL + "/login/oauth/access_token",
-		},
-		infoURL: oauth.URL + "/user",
-		mapUser: func(data UserData, _ []byte) token.User {
-			return token.User{ID: data.Value("id"), Name: data.Value("name")}
-		},
+	mockProv := func(p Params) Oauth2Handler {
+		return initOauth2Handler(p, Oauth2Handler{
+			name: "mock",
+			mapUser: func(data UserData, _ []byte) token.User {
+				return token.User{ID: data.Value("id"), Name: data.Value("name")}
+			},
+		})
 	}
-	jwtService := token.NewService(token.Opts{SecretReader: token.SecretFunc(mockKeyStore), SecureCookies: false,
-		TokenDuration: time.Hour, CookieDuration: days31})
-	prov = initOauth2Handler(Params{URL: loginURL, Cid: "cid", Csecret: "csecret", JwtService: jwtService,
-		Issuer: "remark42", AvatarSaver: &mockAvatarSaver{}, L: logger.Std}, prov)
-	login.Config.Handler = http.HandlerFunc(Service{Provider: prov}.Handler)
-	login.Start()
 
-	jar, err := cookiejar.New(nil)
-	require.NoError(t, err)
-	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
-	resp, err := client.Get(loginURL + "/login?site=remark")
-	require.NoError(t, err)
-	defer func() { assert.NoError(t, resp.Body.Close()) }()
-	body, err := io.ReadAll(resp.Body)
-	assert.NoError(t, err)
+	res := oauth2LoginWithUserInfo(t, mockProv, http.StatusOK, `{"id":"u1","name":"blah"}`)
+	require.Equal(t, http.StatusOK, res.status, "login with an id must pass, got body %s", res.body)
+	require.NotEmpty(t, res.cookies, "auth cookie on successful login")
+	assert.Contains(t, res.body, `"id":"u1"`)
 
-	assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "login must fail, got body %s", string(body))
-	assert.NotContains(t, string(body), "blah", "no user may be mapped without an id")
-	assert.Empty(t, resp.Cookies(), "no auth cookie on failed login")
+	res = oauth2LoginWithUserInfo(t, mockProv, http.StatusOK, `{"name":"blah"}`)
+	assert.Equal(t, http.StatusServiceUnavailable, res.status, "login must fail, got body %s", res.body)
+	assert.Contains(t, res.body, "failed to get user info")
+	assert.NotContains(t, res.body, "blah", "no user may be mapped without an id")
+	assert.Empty(t, res.cookies, "no auth cookie on failed login")
 }
 
 func prepOauth2Test(t *testing.T, btHook BearerTokenHook, paramOpts ...func(*Params)) string {
@@ -798,7 +709,10 @@ func prepOauth2Test(t *testing.T, btHook BearerTokenHook, paramOpts ...func(*Par
 			case strings.HasPrefix(r.URL.Path, "/login/oauth/access_token"):
 				// behave as a server enforcing PKCE: a challenge requires the matching verifier,
 				// and no challenge means no verifier is expected
-				require.NoError(t, r.ParseForm())
+				if !assert.NoError(t, r.ParseForm()) {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
 				verifier := r.PostForm.Get("code_verifier")
 				pkceMu.Lock()
 				wantChallenge, method := challenge, challengeMethod
@@ -839,7 +753,8 @@ func prepOauth2Test(t *testing.T, btHook BearerTokenHook, paramOpts ...func(*Par
 				_, err := w.Write([]byte(res))
 				assert.NoError(t, err)
 			default:
-				t.Fatalf("unexpected oauth request %s %s", r.Method, r.URL)
+				t.Errorf("unexpected oauth request %s %s", r.Method, r.URL)
+				w.WriteHeader(http.StatusNotFound)
 			}
 		}),
 	}

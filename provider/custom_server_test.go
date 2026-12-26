@@ -162,7 +162,11 @@ func TestCustomProvider(t *testing.T) {
 				http.Error(w, http.StatusText(http.StatusBadRequest), http.StatusBadRequest)
 				return
 			}
-			require.Equal(t, 2, len(resp.Cookies()))
+			defer resp.Body.Close()
+			if !assert.Equal(t, 2, len(resp.Cookies())) {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			assert.Equal(t, "JWT", resp.Cookies()[0].Name)
 			assert.NotEqual(t, "", resp.Cookies()[0].Value, "token set")
 			assert.Equal(t, 2678400, resp.Cookies()[0].MaxAge)

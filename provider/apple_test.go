@@ -959,7 +959,8 @@ func prepareAppleOauthTest(t *testing.T, testToken *string, opts ...any) (loginU
 				_, err := w.Write([]byte(testKeys))
 				assert.NoError(t, err)
 			default:
-				t.Fatalf("unexpected oauth request %s %s", r.Method, r.URL)
+				t.Errorf("unexpected oauth request %s %s", r.Method, r.URL)
+				w.WriteHeader(http.StatusNotFound)
 			}
 		}),
 	}

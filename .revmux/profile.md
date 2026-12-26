@@ -101,10 +101,10 @@ defect behind it, or two code paths differing with nothing visible differing, is
 
 ## Testing notes
 
-Root and v2 are tested separately; `go test ./...` from the root does not reach the v2 module. Package
-runs use `-p 1`, as in CI. `auth_test.go` binds the fixed localhost ports 8089 and 18084; the `provider/`
-tests take their ports from the kernel. Mongo-backed tests run only when `ENABLE_MONGO_TESTS`
-is set, to any value, so a local run skipping them is expected and not a failure.
+Run `go test ./...` in both the root and `v2/`. Test servers use ports assigned by the kernel, so
+the two modules can run side by side. CI still uses `-p 1` within each module.
+Mongo-backed tests run only when `ENABLE_MONGO_TESTS` is set, to any value. In that case run the two
+avatar suites one at a time because both drop and refill the same `test.ava_fs` collections.
 
 ## Authorship
 

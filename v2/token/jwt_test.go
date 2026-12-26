@@ -102,14 +102,10 @@ func TestJWT_Token(t *testing.T) {
 		SecureCookies:  false,
 		TokenDuration:  time.Hour,
 		CookieDuration: days31,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd:      ClaimsUpdFunc(addTestAttrs),
 	})
 
-	claims := testClaims
+	claims := testClaims()
 	res, err := j.Token(claims)
 	assert.NoError(t, err)
 	assert.Equal(t, testJwtValid, res)
@@ -140,7 +136,7 @@ func TestJWT_Token(t *testing.T) {
 
 func TestJWT_SliceAttrAfterParse(t *testing.T) {
 	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore)})
-	claims := testClaims
+	claims := testClaims()
 	claims.User = &User{ID: "id1", Name: "name1"}
 	claims.User.SetSliceAttr("groups", []string{"g1", "g2"})
 	tkn, err := j.Token(claims)
@@ -215,15 +211,11 @@ func TestJWT_Set(t *testing.T) {
 		TokenDuration: time.Hour, CookieDuration: days31, Issuer: "remark42",
 		JWTCookieName: jwtCustomCookieName, JWTHeaderKey: jwtCustomHeaderKey,
 		XSRFCookieName: xsrfCustomCookieName, XSRFHeaderKey: xsrfCustomHeaderKey,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd:  ClaimsUpdFunc(addTestAttrs),
 		DisableIAT: true,
 	})
 
-	claims := testClaims
+	claims := testClaims()
 	claims.Handshake = nil
 
 	rr := httptest.NewRecorder()
@@ -270,15 +262,11 @@ func TestJWT_SetWithDomain(t *testing.T) {
 		TokenDuration: time.Hour, CookieDuration: days31, Issuer: "remark42",
 		JWTCookieName: jwtCustomCookieName, JWTHeaderKey: jwtCustomHeaderKey, JWTCookieDomain: "example.com",
 		XSRFCookieName: xsrfCustomCookieName, XSRFHeaderKey: xsrfCustomHeaderKey,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd:  ClaimsUpdFunc(addTestAttrs),
 		DisableIAT: true,
 	})
 
-	claims := testClaims
+	claims := testClaims()
 	claims.Handshake = nil
 
 	rr := httptest.NewRecorder()
@@ -320,7 +308,7 @@ func TestJWT_CookieAttributesFromOpts(t *testing.T) {
 	}
 
 	t.Run("set", func(t *testing.T) {
-		claims := testClaims
+		claims := testClaims()
 		claims.Handshake = nil
 
 		rr := httptest.NewRecorder()
@@ -354,17 +342,13 @@ func TestJWT_SendJWTHeader(t *testing.T) {
 		SecureCookies:  false,
 		TokenDuration:  time.Hour,
 		CookieDuration: days31,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
-		DisableIAT:    true,
-		SendJWTHeader: true,
+		ClaimsUpd:      ClaimsUpdFunc(addTestAttrs),
+		DisableIAT:     true,
+		SendJWTHeader:  true,
 	})
 
 	rr := httptest.NewRecorder()
-	_, err := j.Set(rr, testClaims)
+	_, err := j.Set(rr, testClaims())
 	assert.NoError(t, err)
 	cookies := rr.Result().Cookies()
 	t.Log(cookies)
@@ -382,14 +366,10 @@ func TestJWT_SetProlonged(t *testing.T) {
 		TokenDuration: time.Hour, CookieDuration: days31, Issuer: "remark42",
 		JWTCookieName: jwtCustomCookieName, JWTHeaderKey: jwtCustomHeaderKey,
 		XSRFCookieName: xsrfCustomCookieName, XSRFHeaderKey: xsrfCustomHeaderKey,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd: ClaimsUpdFunc(addTestAttrs),
 	})
 
-	claims := testClaims
+	claims := testClaims()
 	claims.Handshake = nil
 	claims.ExpiresAt = nil
 
@@ -410,14 +390,10 @@ func TestJWT_NoIssuer(t *testing.T) {
 		TokenDuration: time.Hour, CookieDuration: days31, Issuer: "xyz",
 		JWTCookieName: jwtCustomCookieName, JWTHeaderKey: jwtCustomHeaderKey,
 		XSRFCookieName: xsrfCustomCookieName, XSRFHeaderKey: xsrfCustomHeaderKey,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd: ClaimsUpdFunc(addTestAttrs),
 	})
 
-	claims := testClaims
+	claims := testClaims()
 	claims.Handshake = nil
 	claims.Issuer = ""
 
@@ -438,11 +414,7 @@ func TestJWT_GetFromHeader(t *testing.T) {
 		TokenDuration: time.Hour, CookieDuration: days31,
 		JWTCookieName: jwtCustomCookieName, JWTHeaderKey: jwtCustomHeaderKey,
 		XSRFCookieName: xsrfCustomCookieName, XSRFHeaderKey: xsrfCustomHeaderKey,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd: ClaimsUpdFunc(addTestAttrs),
 	})
 
 	req := httptest.NewRequest("GET", "/", nil)
@@ -471,11 +443,7 @@ func TestJWT_GetFromHeader(t *testing.T) {
 func TestJWT_GetFromQuery(t *testing.T) {
 	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), SecureCookies: false,
 		TokenDuration: time.Hour, CookieDuration: days31,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd: ClaimsUpdFunc(addTestAttrs),
 	})
 
 	req := httptest.NewRequest("GET", "/blah?token="+testJwtValid, nil)
@@ -540,14 +508,10 @@ func TestJWT_SetAndGetWithCookies(t *testing.T) {
 		TokenDuration: time.Hour, CookieDuration: days31,
 		JWTCookieName: jwtCustomCookieName, JWTHeaderKey: jwtCustomHeaderKey,
 		XSRFCookieName: xsrfCustomCookieName, XSRFHeaderKey: xsrfCustomHeaderKey,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd: ClaimsUpdFunc(addTestAttrs),
 	})
 
-	claims := testClaims
+	claims := testClaims()
 	claims.SessionOnly = true
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -560,19 +524,20 @@ func TestJWT_SetAndGetWithCookies(t *testing.T) {
 	defer ts.Close()
 
 	resp, err := http.Get(ts.URL + "/valid")
-	require.Nil(t, err)
+	require.NoError(t, err)
+	defer resp.Body.Close()
 	assert.Equal(t, 200, resp.StatusCode)
 
 	req := httptest.NewRequest("GET", "/valid", nil)
 	req.AddCookie(resp.Cookies()[0])
 	req.Header.Add(xsrfCustomHeaderKey, "random id")
-	r, _, err := j.Get(req)
-	assert.NoError(t, err)
+	got, _, err := j.Get(req)
+	require.NoError(t, err)
 	assert.Equal(t, &User{Name: "name1", ID: "id1", Picture: "http://example.com/pic.png", IP: "127.0.0.1",
 		Email: "me@example.com", Audience: "test_sys",
-		Attributes: map[string]any{"boola": true, "stra": "stra-val"}}, r.User)
-	assert.Equal(t, "remark42", claims.Issuer)
-	assert.Equal(t, true, claims.SessionOnly)
+		Attributes: map[string]any{"boola": true, "stra": "stra-val"}}, got.User)
+	assert.Equal(t, "remark42", got.Issuer)
+	assert.True(t, got.SessionOnly)
 	t.Log(resp.Cookies())
 }
 
@@ -580,12 +545,10 @@ func TestJWT_GetWithSeveralCookies(t *testing.T) {
 	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), JWTCookieName: jwtCustomCookieName,
 		XSRFHeaderKey: xsrfCustomHeaderKey})
 	tokenFor := func(id, name string) string {
-		c := testClaims
+		c := testClaims()
 		c.ID = id
 		c.Handshake = nil
-		u := *testClaims.User
-		u.Name = name
-		c.User = &u
+		c.User.Name = name
 		tkn, err := j.Token(c)
 		require.NoError(t, err)
 		return tkn
@@ -593,10 +556,10 @@ func TestJWT_GetWithSeveralCookies(t *testing.T) {
 	first, second := tokenFor("id-first", "first"), tokenFor("id-second", "second")
 
 	other := NewService(Opts{SecretReader: SecretFunc(func(string) (string, error) { return "other secret", nil })})
-	otherSigned, err := other.Token(testClaims)
+	otherSigned, err := other.Token(testClaims())
 	require.NoError(t, err)
 
-	handshakeClaims := testClaims
+	handshakeClaims := testClaims()
 	handshakeClaims.User = nil
 	handshake, err := j.Token(handshakeClaims)
 	require.NoError(t, err)
@@ -671,16 +634,12 @@ func TestJWT_SetAndGetWithXsrfMismatch(t *testing.T) {
 		TokenDuration: time.Hour, CookieDuration: days31,
 		JWTCookieName: jwtCustomCookieName, JWTHeaderKey: jwtCustomHeaderKey,
 		XSRFCookieName: xsrfCustomCookieName, XSRFHeaderKey: xsrfCustomHeaderKey,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd:  ClaimsUpdFunc(addTestAttrs),
 		Issuer:     "remark42",
 		DisableIAT: true,
 	})
 
-	claims := testClaims
+	claims := testClaims()
 	claims.SessionOnly = true
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/valid" {
@@ -716,16 +675,12 @@ func TestJWT_GetWithXsrfMismatchOnIgnoredMethod(t *testing.T) {
 		TokenDuration: time.Hour, CookieDuration: days31,
 		JWTCookieName: jwtCustomCookieName, JWTHeaderKey: jwtCustomHeaderKey,
 		XSRFCookieName: xsrfCustomCookieName, XSRFHeaderKey: xsrfCustomHeaderKey,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd:  ClaimsUpdFunc(addTestAttrs),
 		Issuer:     "remark42",
 		DisableIAT: true,
 	})
 
-	claims := testClaims
+	claims := testClaims()
 	claims.SessionOnly = true
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/valid" {
@@ -763,15 +718,11 @@ func TestJWT_SetAndGetWithCookiesExpired(t *testing.T) {
 		TokenDuration: time.Hour, CookieDuration: days31,
 		JWTCookieName: jwtCustomCookieName, JWTHeaderKey: jwtCustomHeaderKey,
 		XSRFCookieName: xsrfCustomCookieName, XSRFHeaderKey: xsrfCustomHeaderKey,
-		ClaimsUpd: ClaimsUpdFunc(func(claims Claims) Claims {
-			claims.User.SetStrAttr("stra", "stra-val")
-			claims.User.SetBoolAttr("boola", true)
-			return claims
-		}),
+		ClaimsUpd:  ClaimsUpdFunc(addTestAttrs),
 		DisableIAT: true,
 	})
 
-	claims := testClaims
+	claims := testClaims()
 	claims.ExpiresAt = jwt.NewNumericDate(time.Date(2018, 5, 21, 1, 35, 22, 0, time.Local))
 	claims.NotBefore = jwt.NewNumericDate(time.Date(2018, 5, 21, 1, 30, 22, 0, time.Local))
 	claims.SessionOnly = true
@@ -829,7 +780,7 @@ func TestJWT_Validator(t *testing.T) {
 }
 
 func TestClaims_String(t *testing.T) {
-	s := testClaims.String()
+	s := testClaims().String()
 	assert.True(t, strings.Contains(s, `"aud":"test_sys"`))
 	assert.True(t, strings.Contains(s, `"exp":2789191822`))
 	assert.True(t, strings.Contains(s, `"jti":"random id"`))
@@ -963,28 +914,36 @@ func TestParseWithAud(t *testing.T) {
 	assert.EqualError(t, err, "can't parse token: token signature is invalid: signature is invalid")
 }
 
-var testClaims = Claims{
-	RegisteredClaims: jwt.RegisteredClaims{
-		ID:        "random id",
-		Issuer:    "remark42",
-		Audience:  []string{"test_sys"},
-		ExpiresAt: jwt.NewNumericDate(time.Date(2058, 5, 21, 7, 30, 22, 0, time.UTC).Local()),
-		NotBefore: jwt.NewNumericDate(time.Date(2018, 5, 21, 6, 30, 22, 0, time.UTC).Local()),
-	},
+func testClaims() Claims {
+	return Claims{
+		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        "random id",
+			Issuer:    "remark42",
+			Audience:  []string{"test_sys"},
+			ExpiresAt: jwt.NewNumericDate(time.Date(2058, 5, 21, 7, 30, 22, 0, time.UTC).Local()),
+			NotBefore: jwt.NewNumericDate(time.Date(2018, 5, 21, 6, 30, 22, 0, time.UTC).Local()),
+		},
 
-	User: &User{
-		ID:      "id1",
-		Name:    "name1",
-		IP:      "127.0.0.1",
-		Email:   "me@example.com",
-		Picture: "http://example.com/pic.png",
-	},
+		User: &User{
+			ID:      "id1",
+			Name:    "name1",
+			IP:      "127.0.0.1",
+			Email:   "me@example.com",
+			Picture: "http://example.com/pic.png",
+		},
 
-	Handshake: &Handshake{
-		From:  "from",
-		State: "123456",
-		ID:    "myid-123456",
-	},
+		Handshake: &Handshake{
+			From:  "from",
+			State: "123456",
+			ID:    "myid-123456",
+		},
+	}
+}
+
+func addTestAttrs(c Claims) Claims {
+	c.User.SetStrAttr("stra", "stra-val")
+	c.User.SetBoolAttr("boola", true)
+	return c
 }
 
 func TestJWT_PartitionedCookies(t *testing.T) {
@@ -999,7 +958,7 @@ func TestJWT_PartitionedCookies(t *testing.T) {
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/set" {
-			_, err := j.Set(w, testClaims)
+			_, err := j.Set(w, testClaims())
 			require.NoError(t, err)
 		}
 		if r.URL.Path == "/reset" {
@@ -1064,11 +1023,9 @@ func TestJWT_PartitionedCookiesReplaceLegacyOnSet(t *testing.T) {
 	})
 
 	claimsNamed := func(name string) Claims {
-		c := testClaims
+		c := testClaims()
 		c.Handshake = nil
-		u := *testClaims.User
-		u.Name = name
-		c.User = &u
+		c.User.Name = name
 		return c
 	}
 	legacyToken, err := j.Token(claimsNamed("legacy"))
@@ -1124,7 +1081,7 @@ func TestJWT_PartitionedCookiesReplaceLegacyOnSet(t *testing.T) {
 		assert.NotContains(t, jar, j.XSRFCookieName, "the legacy XSRF cookie goes with it")
 		require.Contains(t, jar, j.JWTCookieName+" partitioned")
 		assert.Equal(t, "refreshed", nameIn(jar[j.JWTCookieName+" partitioned"]))
-		assert.Equal(t, testClaims.ID, jar[j.XSRFCookieName+" partitioned"])
+		assert.Equal(t, testClaims().ID, jar[j.XSRFCookieName+" partitioned"])
 	})
 
 	t.Run("a browser without CHIPS keeps the refreshed session", func(t *testing.T) {
@@ -1134,7 +1091,7 @@ func TestJWT_PartitionedCookiesReplaceLegacyOnSet(t *testing.T) {
 		apply(jar, func(c *http.Cookie) string { return c.Name })
 		require.Contains(t, jar, j.JWTCookieName, "the expiry must not remove the session written in the same response")
 		assert.Equal(t, "refreshed", nameIn(jar[j.JWTCookieName]))
-		assert.Equal(t, testClaims.ID, jar[j.XSRFCookieName])
+		assert.Equal(t, testClaims().ID, jar[j.XSRFCookieName])
 	})
 }
 
@@ -1145,7 +1102,7 @@ func TestJWT_PartitionedCookiesOffByDefault(t *testing.T) {
 	})
 
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, err := j.Set(w, testClaims)
+		_, err := j.Set(w, testClaims())
 		require.NoError(t, err)
 		w.WriteHeader(200)
 	}))

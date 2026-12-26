@@ -54,7 +54,7 @@ func TestDirect_LoginHandler(t *testing.T) {
 				jsonBody := `{"user":"myuser", "passwd":"pppp", "aud":"xyz123"}`
 				req, err := http.NewRequest("POST", "/login?from=http://example.com", strings.NewReader(jsonBody))
 				require.NoError(t, err)
-				req.Header.Add("Content-Type", "application/json")
+				req.Header.Add("Content-Type", "application/json; charset=utf-8")
 				return req
 			},
 		},

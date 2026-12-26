@@ -4,8 +4,8 @@
 
 | Command | Purpose |
 |---------|---------|
-| `go test -p 1 ./...` | Run the root `github.com/go-pkgz/auth` module tests. |
-| `cd v2 && go test -p 1 ./...` | Run the `github.com/go-pkgz/auth/v2` module tests. |
+| `go test ./...` | Run the root `github.com/go-pkgz/auth` module tests. |
+| `cd v2 && go test ./...` | Run the `github.com/go-pkgz/auth/v2` module tests. |
 | `go test -timeout=60s -v -race -p 1 -covermode=atomic -coverprofile=$GITHUB_WORKSPACE/profile.cov ./...` | Root-module CI test command from `.github/workflows/ci.yml`. |
 | `cd v2 && go test -timeout=60s -v -race -p 1 -covermode=atomic -coverprofile=$GITHUB_WORKSPACE/profile.cov ./...` | v2-module CI test command from `.github/workflows/ci-v2.yml`. |
 | `go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --max-issues-per-linter=0 --max-same-issues=0` | Reproduce root-module CI lint locally. |
@@ -42,9 +42,9 @@
 
 ## Testing Gotchas
 
-- Run root and v2 tests separately; `go test ./...` from the root does not test the separate `v2` module.
+- Run `go test ./...` in both the root and `v2/`. The two runs can overlap with `ENABLE_MONGO_TESTS` unset.
 - When reproducing CI lint, use the pinned `v2.16.0` command above, not the globally installed `golangci-lint` binary unless its version matches CI.
-- `auth_test.go` binds fixed localhost ports, 8089 and 18084 (dev provider), and fails while another process holds one of them; `-p 1` serialises the packages of one `go test` run only. The `provider/` tests take their ports from the kernel: use `serveLocal`, or `listenLocal` with `startServer` when two servers need each other's URL.
+- Test servers in both modules use ports assigned by the kernel. In `auth_test.go`, use `prepService` for the service URL and `prepDevService` for tests that log in through the dev provider. In `provider/`, use `serveLocal`, or `listenLocal` with `startServer` when two servers need each other's URL.
 - `go test ./...` in the root includes Mongo tests only when `ENABLE_MONGO_TESTS` is set, and any value counts, `false` too; without it, CI-only Mongo coverage may not run locally.
 - The MongoDB avatar tests of root and v2 drop and refill the same `test.ava_fs` collections. With `ENABLE_MONGO_TESTS` set, run the two avatar suites one after the other.
 - On macOS, loopback connections to an `httptest.NewServer` can reset before the server accepts them during a burst of about 100 concurrent requests. For handler concurrency tests, call `mux.ServeHTTP` with a separate `httptest.NewRecorder` per request. See `TestAuthJWTRefreshConcurrentWithCache`.
