@@ -273,6 +273,11 @@ func TestCustomProviderCancel(t *testing.T) {
 	}
 }
 
+func TestCustomProviderCancelAfterShutdown(t *testing.T) {
+	c := NewCustomServer(initGoauth2Srv(t, "http://127.0.0.1"), CustomServerOpt{URL: fmt.Sprintf("http://127.0.0.1:%d", freePort(t))})
+	checkCancelAfterShutdown(t, &c.L, c.Run, c.Shutdown, fmt.Sprintf("%s/user", c.URL))
+}
+
 func initGoauth2Srv(t *testing.T, clientDomain string) *goauth2.Server {
 	manager := manage.NewDefaultManager()
 	manager.SetAuthorizeCodeTokenCfg(manage.DefaultAuthorizeCodeTokenCfg)

@@ -296,6 +296,43 @@ func TestDevProviderCancel(t *testing.T) {
 	}
 }
 
+func TestDevProviderCancelAfterShutdown(t *testing.T) {
+	port := freePort(t)
+	d := DevAuthServer{Provider: NewDev(Params{URL: "http://127.0.0.1:8080", L: logger.NoOp, Port: port}), Automatic: true}
+	checkCancelAfterShutdown(t, &d.L, d.Run, d.Shutdown, fmt.Sprintf("http://127.0.0.1:%d/avatar?user=a", port))
+}
+
+// checkCancelAfterShutdown checks that nothing waits for the context anymore when the server is stopped
+func checkCancelAfterShutdown(t *testing.T, l *logger.L, run func(context.Context), shutdown func(), url string) {
+	t.Helper()
+	canceled := make(chan struct{})
+	*l = logger.Func(func(format string, _ ...any) {
+		if strings.Contains(format, "cancellation via context") {
+			close(canceled)
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run(ctx)
+	}()
+	require.Eventually(t, func() bool {
+		resp, err := http.Get(url) //nolint:gosec // the local server of the test
+		return err == nil && resp.Body.Close() == nil
+	}, 10*time.Second, 10*time.Millisecond, "server started")
+
+	shutdown()
+	<-done
+	cancel()
+	select {
+	case <-canceled:
+		t.Fatal("still waiting for the context")
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 // uniformImage reports whether every pixel is the same color, which is what a generator that
 // stopped drawing produces: an image of exactly the right size carrying nothing
 func uniformImage(img image.Image) bool {

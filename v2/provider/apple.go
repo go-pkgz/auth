@@ -15,7 +15,6 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -124,16 +123,7 @@ func (lf LoadFromFileFunc) LoadPrivateKey() ([]byte, error) {
 		return nil, fmt.Errorf("empty private key path not allowed")
 	}
 
-	keyFile, err := os.Open(lf.Path)
-	if err != nil {
-		return nil, err
-	}
-	keyValue, err := io.ReadAll(keyFile)
-	if err != nil {
-		return nil, err
-	}
-	err = keyFile.Close()
-	return keyValue, err
+	return os.ReadFile(lf.Path)
 }
 
 // NewApple create new AppleProvider instance with a user parameters
