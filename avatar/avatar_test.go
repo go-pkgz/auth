@@ -15,6 +15,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -209,6 +211,15 @@ func TestAvatar_PutFailedLogsNoAddress(t *testing.T) {
 				assert.NotContains(t, buf.String(), part)
 			}
 		})
+	}
+}
+
+func TestAvatar_WithoutURLMalformedHeader(t *testing.T) {
+	// go 1.25.0 and 1.26.0 return the header line without quotes, later versions quote it
+	for _, line := range []string{"Location: http://127.0.0.1:1/private/pic.jpg", `"Location: http://127.0.0.1:1/private/pic.jpg"`} {
+		err := fmt.Errorf("transport connection broken: %w", textproto.ProtocolError("malformed MIME header line: "+line))
+		err = fmt.Errorf("retry failed: %w", &url.Error{Op: "Get", URL: "http://127.0.0.1:1/pic.jpg", Err: err})
+		require.EqualError(t, withoutURL(err), "malformed MIME header line")
 	}
 }
 

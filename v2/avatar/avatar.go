@@ -13,6 +13,7 @@ import (
 	"image/png"
 	"io"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"strconv"
 	"strings"
@@ -163,6 +164,11 @@ func withoutURL(err error) error {
 	var urlErr *url.Error
 	if !errors.As(err, &urlErr) {
 		return err
+	}
+	// older go versions put the malformed header line into the error without quotes
+	var protoErr textproto.ProtocolError
+	if errors.As(urlErr.Err, &protoErr) {
+		return errors.New("malformed MIME header line")
 	}
 	// errors about a malformed address or header quote it, so the text ends at the first quote
 	reason, _, _ := strings.Cut(urlErr.Err.Error(), `"`)
