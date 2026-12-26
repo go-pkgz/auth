@@ -143,11 +143,11 @@ func (d *DevAuthServer) Run(ctx context.Context) { // nolint (gocyclo)
 	}
 	d.lock.Unlock()
 
-	go func() {
-		<-ctx.Done()
+	stop := context.AfterFunc(ctx, func() {
 		d.Logf("[DEBUG] cancellation via context, %v", ctx.Err())
 		d.Shutdown()
-	}()
+	})
+	defer stop()
 
 	err := d.httpServer.ListenAndServe()
 	d.Logf("[WARN] dev oauth2 server terminated, %s", err)

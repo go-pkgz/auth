@@ -131,11 +131,11 @@ func (c *CustomServer) Run(ctx context.Context) {
 	}
 	c.lock.Unlock()
 
-	go func() {
-		<-ctx.Done()
+	stop := context.AfterFunc(ctx, func() {
 		c.Logf("[DEBUG] cancellation via context, %v", ctx.Err())
 		c.Shutdown()
-	}()
+	})
+	defer stop()
 
 	err = c.httpServer.ListenAndServe()
 	c.Logf("[WARN] go-oauth2/oauth2 server terminated, %s", err)
