@@ -375,69 +375,18 @@ func TestOauth1LoginDoesNotLogUserProfile(t *testing.T) {
 }
 
 func TestOauth1LoginLogsUnparsableUserInfo(t *testing.T) {
-	// a login failed on unparsable user info must log the parse error as its cause
-	loginLn, loginURL := listenLocal(t)
-	authLn, authURL := listenLocal(t)
-	var logMu sync.Mutex
-	logBuf := strings.Builder{}
-	prov := initOauth1Handler(Params{URL: "url", Cid: "aFdj12348sdja", Csecret: "Dwehsq2387akss",
-		JwtService: token.NewService(token.Opts{SecretReader: token.SecretFunc(mockKeyStore), SecureCookies: false,
-			TokenDuration: time.Hour, CookieDuration: days31}),
-		Issuer: "remark42", AvatarSaver: &mockAvatarSaver{},
-		L: logger.Func(func(format string, args ...any) {
-			logMu.Lock()
-			defer logMu.Unlock()
-			fmt.Fprintf(&logBuf, format, args...)
-		})},
-		Oauth1Handler{
-			name: "mock",
-			conf: oauth1.Config{Endpoint: oauth1.Endpoint{
-				RequestTokenURL: authURL + "/login/oauth/request_token",
-				AuthorizeURL:    authURL + "/login/oauth/authorize",
-				AccessTokenURL:  authURL + "/login/oauth/access_token",
-			}},
-			infoURL: authURL + "/user",
+	var logBuf strings.Builder
+	mockProv := func(p Params) Oauth1Handler {
+		p.L = logger.Func(log.New(&logBuf, "", 0).Printf)
+		return initOauth1Handler(p, Oauth1Handler{
+			name:    "mock",
 			mapUser: func(data UserData, _ []byte) token.User { return token.User{ID: "mock_" + data.Value("id")} },
 		})
-	svc := Service{Provider: prov}
-
-	ts := &http.Server{Handler: http.HandlerFunc(svc.Handler)} //nolint:gosec
-	oauth := &http.Server{                                     //nolint:gosec
-		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch {
-			case strings.HasPrefix(r.URL.Path, "/login/oauth/request_token"):
-				w.Header().Set("Content-Type", "application/x-www-form-urlencoded")
-				_, err := w.Write([]byte("oauth_token=rtok&oauth_token_secret=rsec&oauth_callback_confirmed=true"))
-				assert.NoError(t, err)
-			case strings.HasPrefix(r.URL.Path, "/login/oauth/authorize"):
-				w.Header().Add("Location", loginURL+"/callback?oauth_token=rtok&oauth_verifier=ver")
-				w.WriteHeader(302)
-			case strings.HasPrefix(r.URL.Path, "/login/oauth/access_token"):
-				w.Header().Set("Content-Type", "application/x-www-form-urlencoded")
-				_, err := w.Write([]byte("oauth_token=atok&oauth_token_secret=asec"))
-				assert.NoError(t, err)
-			case strings.HasPrefix(r.URL.Path, "/user"):
-				_, err := w.Write([]byte("<html>rate limited</html>"))
-				assert.NoError(t, err)
-			default:
-				t.Fatalf("unexpected oauth request %s %s", r.Method, r.URL)
-			}
-		}),
 	}
-	startServer(t, authLn, oauth)
-	startServer(t, loginLn, ts)
 
-	jar, err := cookiejar.New(nil)
-	require.NoError(t, err)
-	client := &http.Client{Jar: jar, Timeout: timeout * time.Second}
-	resp, err := client.Get(loginURL + "/login?site=remark")
-	require.NoError(t, err)
-	defer func() { assert.NoError(t, resp.Body.Close()) }()
-
-	assert.Equal(t, http.StatusInternalServerError, resp.StatusCode)
-	assert.Empty(t, resp.Cookies())
-	logMu.Lock()
-	defer logMu.Unlock()
+	res := oauth1LoginWithUserInfo(t, mockProv, "<html>rate limited</html>")
+	assert.Equal(t, http.StatusInternalServerError, res.status, "login must fail, got body %s", res.body)
+	assert.Empty(t, res.cookies, "no auth cookie on failed login")
 	assert.Contains(t, logBuf.String(), "invalid character '<'")
 }
 
@@ -537,7 +486,8 @@ func prepOauth1Test(t *testing.T, paramOpts ...func(*Params)) string {
 				_, err := w.Write([]byte(res))
 				assert.NoError(t, err)
 			default:
-				t.Fatalf("unexpected oauth request %s %s", r.Method, r.URL)
+				t.Errorf("unexpected oauth request %s %s", r.Method, r.URL)
+				w.WriteHeader(http.StatusNotFound)
 			}
 		}),
 	}

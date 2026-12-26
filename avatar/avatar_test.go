@@ -11,7 +11,6 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
-	"log"
 	"math"
 	"net"
 	"net/http"
@@ -225,51 +224,33 @@ func TestAvatar_WithoutURLMalformedHeader(t *testing.T) {
 }
 
 func TestAvatar_PutIdenticon(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Print("request: ", r.URL.Path)
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	defer ts.Close()
 	dir := filepath.Join(t.TempDir(), "avatars")
 	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(dir), L: logger.Std}
-	client := &http.Client{Timeout: time.Second}
-
 	u := token.User{ID: "user1", Name: "user1 name"}
-	res, err := p.Put(u, client)
-	assert.NoError(t, err)
+	res, err := p.Put(u, &http.Client{Timeout: time.Second})
+	require.NoError(t, err)
 	assert.Equal(t, "http://localhost:8080/avatar/b3daa77b4c04a9551b8781d03191fe098f325e67.image", res)
-	fi, err := os.Stat(dir + "/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image")
-	assert.NoError(t, err)
-	// the identicon is encoded by the standard library, so its byte count moves with the Go
-	// release: this read 999 until Go 1.27 changed the encoder. This Proxy has no ResizeLimit, so
-	// resize returns the body verbatim and the stored identicon keeps the generator's 300x300
-	_ = fi
 	assertStoredImage(t, dir+"/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", 300)
-
 }
 
 func TestAvatar_PutFailed(t *testing.T) {
-
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		log.Print("request: ", r.URL.Path)
+	var requests atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
 		w.WriteHeader(http.StatusNotFound)
+		_, err := w.Write(tinyWebP) // even a valid picture on a 404 must be ignored
+		assert.NoError(t, err)
 	}))
 	defer ts.Close()
 
 	dir := filepath.Join(t.TempDir(), "avatars")
 	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(dir), L: logger.Std}
-	client := &http.Client{Timeout: time.Second}
-
-	u := token.User{ID: "user2", Name: "user2 name", Picture: "http://127.0.0.1:22345/avater/pic"}
-	res, err := p.Put(u, client)
+	u := token.User{ID: "user2", Name: "user2 name", Picture: ts.URL + "/pic.webp"}
+	res, err := p.Put(u, &http.Client{Timeout: 3 * time.Second}) // long enough for a retry
 	require.NoError(t, err)
+	assert.Equal(t, int32(1), requests.Load(), "a 404 is not retried")
 	assert.Equal(t, "http://localhost:8080/avatar/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image", res)
-	avatarPath := dir + "/84/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image"
-	fi, err := os.Stat(avatarPath)
-	require.NoError(t, err)
-	// same as above: no ResizeLimit on this Proxy, so the generator's 300x300 is what is stored
-	_ = fi
-	assertStoredImage(t, avatarPath, 300)
+	assertStoredImage(t, dir+"/84/a1881c06eec96db9901c7bbfe41c42a3f08e9cb4.image", 300)
 }
 
 func TestAvatar_PutIdenticonSize(t *testing.T) {
@@ -327,26 +308,27 @@ func imageColors(img image.Image) map[[4]uint32]bool {
 }
 
 func TestAvatar_PutCapsBodySize(t *testing.T) {
+	const limit = 10 << 20
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "image/*")
-		w.WriteHeader(http.StatusOK)
-		buf := make([]byte, 64<<10)
-		for i := 0; i < (maxAvatarFetchSize/len(buf))+32; i++ {
-			if _, err := w.Write(buf); err != nil {
-				return
-			}
-		}
+		// the last byte is missing, so reading beyond the size check would give an unexpected EOF
+		w.Header().Set("Content-Length", strconv.Itoa(limit+2))
+		body := make([]byte, limit+1)
+		copy(body, tinyWebP)
+		_, err := w.Write(body)
+		assert.NoError(t, err)
 	}))
 	defer ts.Close()
 
+	var logged strings.Builder
+	l := logger.Func(func(format string, args ...any) { fmt.Fprintf(&logged, format+"\n", args...) })
 	dir := t.TempDir()
-	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(dir), L: logger.NoOp}
-	client := &http.Client{Timeout: 5 * time.Second}
-
-	u := token.User{ID: "user1", Name: "huge avatar", Picture: ts.URL + "/pic.png"}
-	res, err := p.Put(u, client)
-	require.NoError(t, err, "Put falls back to identicon on capped fetch failure")
+	p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(dir), L: l}
+	u := token.User{ID: "user1", Name: "huge avatar", Picture: ts.URL + "/pic.webp"}
+	res, err := p.Put(u, &http.Client{Timeout: 5 * time.Second})
+	require.NoError(t, err)
+	assert.Contains(t, logged.String(), fmt.Sprintf("avatar body exceeds %d bytes", limit))
 	assert.Contains(t, res, "/avatar/", "still returns a proxy URL via identicon fallback")
+	assertStoredImage(t, dir+"/30/b3daa77b4c04a9551b8781d03191fe098f325e67.image", 300)
 }
 
 func TestAvatar_Routes(t *testing.T) {
@@ -358,7 +340,7 @@ func TestAvatar_Routes(t *testing.T) {
 			w.Header().Set("Content-Type", "image/jpg") // intentionally wrong upstream CT — proxy must ignore it
 			w.Header().Set("Custom-Header", "xyz")
 			_, wrErr := w.Write(pngBytes)
-			require.NoError(t, wrErr)
+			assert.NoError(t, wrErr)
 			return
 		}
 		http.Error(w, "not found", http.StatusNotFound)

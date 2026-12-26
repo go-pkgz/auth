@@ -63,12 +63,12 @@ func TestProviders_LoginRefusesAnswerWithoutUserID(t *testing.T) {
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
 			// the same flow with the id present logs in, so a refusal below comes from the missing id
-			res := oauth2LoginWithUserInfo(t, tt.newProv, tt.withID)
+			res := oauth2LoginWithUserInfo(t, tt.newProv, http.StatusOK, tt.withID)
 			require.Equal(t, http.StatusOK, res.status, "login with an id must pass, got body %s", res.body)
 			require.NotEmpty(t, res.cookies, "auth cookie on successful login")
 
 			for _, info := range tt.noID {
-				res := oauth2LoginWithUserInfo(t, tt.newProv, info)
+				res := oauth2LoginWithUserInfo(t, tt.newProv, http.StatusOK, info)
 				assert.Equal(t, http.StatusServiceUnavailable, res.status, "answer %s must not log in, got body %s", info, res.body)
 				assert.Contains(t, res.body, "failed to get user info", "answer %s", info)
 				assert.NotContains(t, res.body, "blah", "no user may be mapped without an id, answer %s", info)
@@ -125,9 +125,8 @@ func TestProviders_NewBattlenet(t *testing.T) {
 	assert.Equal(t, token.User{}, r.mapUser(UserData{"battletag": "test#1234"}, nil), "no id")
 }
 
-// oauth2LoginWithUserInfo runs the login flow of a provider made by newProv against a mock oauth2 server
-// which answers the user info request with userInfo
-func oauth2LoginWithUserInfo(t *testing.T, newProv func(Params) Oauth2Handler, userInfo string) loginResult {
+// oauth2LoginWithUserInfo runs a login with the given status and body for the user info request.
+func oauth2LoginWithUserInfo(t *testing.T, newProv func(Params) Oauth2Handler, status int, userInfo string) loginResult {
 	t.Helper()
 	login := httptest.NewUnstartedServer(nil)
 	defer login.Close()
@@ -144,9 +143,11 @@ func oauth2LoginWithUserInfo(t *testing.T, newProv func(Params) Oauth2Handler, u
 			assert.NoError(t, err)
 		case strings.HasPrefix(r.URL.Path, "/user"):
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.WriteHeader(status)
 			_, err := w.Write([]byte(userInfo))
 			assert.NoError(t, err)
 		default:
+			t.Errorf("unexpected oauth request %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
@@ -185,6 +186,7 @@ func oauth1LoginWithUserInfo(t *testing.T, newProv func(Params) Oauth1Handler, u
 			w.Header().Set("Content-Type", "application/json; charset=utf-8")
 			_, err = w.Write([]byte(userInfo))
 		default:
+			t.Errorf("unexpected oauth request %s %s", r.Method, r.URL)
 			w.WriteHeader(http.StatusNotFound)
 		}
 		assert.NoError(t, err)
