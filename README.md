@@ -148,7 +148,8 @@ Generally, adding support of `auth` includes a few relatively simple steps:
 
 	> **Behaviour change:** up to v1.31.1 and v2.7.1, the user id was checked for tokens with a provider name too, so
 	> a service registering only `bitbucket` also accepted tokens of a provider named `bitbucket_dev`. To accept
-	> both now, register both names.
+	> both now, register both names. If a [handler of your own](#self-implemented-auth-handler) or
+	> `Opts.ClaimsUpd` puts an unregistered provider name in the token, the user id no longer lets it in.
 
 4. Retrieve [middleware](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Service.Middleware) and [http handlers](https://pkg.go.dev/github.com/go-pkgz/auth/v2#Service.Handlers) from `auth.Service`
 5. Wire auth and avatar handlers into http router as sub–routes.
@@ -560,6 +561,8 @@ service.AddCustomHandler(c)
 Only paths ending in `/login` or `/callback` reach the handler, and only with GET or POST: other paths get 404 and other methods 405. Paths ending in `/logout` reach it only when it is the provider added first, since that provider serves every logout path. Every response of an auth route carries `Content-Security-Policy: default-src 'none'; sandbox; frame-ancestors 'none'`, which blocks a handler that renders an HTML page; such a handler sets its own `Content-Security-Policy` header with `w.Header().Set` before writing, relaxing only the directives it needs.
 
 Before a handler issues the user cookie with `service.TokenService().Set`, it sets `claims.ID` (`claims.Id` in v1) to a fresh random value, as the built-in providers do. `Set` writes that value into the XSRF cookie and does not fill an empty one, so with an empty ID a request without the XSRF header passes the XSRF check.
+
+It also sets `claims.AuthProvider` to `&token.AuthProvider{Name: name}`, where `name` is what its `Name()` returns, and an `Opts.ClaimsUpd` has to keep that name. If the token names an unregistered provider, login can succeed, but `Auth` rejects the next request using that token with 401 by default. When the name is empty, the part of the user id before the first `_` (the whole id when it has none) has to be a registered name.
 
 ### Customization
 
