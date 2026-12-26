@@ -1,11 +1,13 @@
 package avatar
 
 import (
+	"errors"
 	"io"
 	"os"
 	"sort"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -55,6 +57,35 @@ func TestAvatarStoreFS_Put(t *testing.T) {
 	p = NewLocalFS("/dev/null")
 	_, err = p.Put("user1", strings.NewReader("some picture bin data"))
 	assert.EqualError(t, err, "failed to mkdir avatar location /dev/null/30: mkdir /dev/null: not a directory")
+}
+
+func TestAvatarStoreFS_PutKeepsPicture(t *testing.T) {
+	dir := t.TempDir()
+	p := NewLocalFS(dir)
+	avatar, err := p.Put("user1", strings.NewReader("some picture bin data"))
+	require.NoError(t, err)
+	check := func(t *testing.T) {
+		t.Helper()
+		reader, _, err := p.Get(avatar)
+		require.NoError(t, err)
+		defer reader.Close()
+		data, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		assert.Equal(t, "some picture bin data", string(data))
+	}
+
+	t.Run("migrate to the same directory", func(t *testing.T) {
+		n, err := Migrate(NewLocalFS(dir), p)
+		require.NoError(t, err)
+		assert.Equal(t, 1, n)
+		check(t)
+	})
+
+	t.Run("failed reader", func(t *testing.T) {
+		_, err := p.Put("user1", io.MultiReader(strings.NewReader("new"), iotest.ErrReader(errors.New("read failed"))))
+		require.ErrorContains(t, err, "read failed")
+		check(t)
+	})
 }
 
 func TestAvatarStoreFS_Get(t *testing.T) {
