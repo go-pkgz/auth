@@ -15,6 +15,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -170,6 +172,54 @@ func TestAvatar_RedactAvatarURL(t *testing.T) {
 		t.Run(c.in, func(t *testing.T) {
 			assert.Equal(t, c.want, redactAvatarURL(c.in))
 		})
+	}
+}
+
+func TestAvatar_PutFailedLogsNoAddress(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/redirect":
+			w.Header().Set("Location", "http://127.0.0.1:1/private/pic.jpg?sig=signed")
+			w.WriteHeader(http.StatusFound)
+		case "/malformed-redirect":
+			w.Header().Set("Location", "http://127.0.0.1:port/private/pic.jpg?sig=signed")
+			w.WriteHeader(http.StatusFound)
+		case "/malformed-header":
+			w.Header().Set("Location", "http://127.0.0.1:1/private/pic.jpg?sig=signed\x01")
+			w.WriteHeader(http.StatusFound)
+		}
+	}))
+	defer ts.Close()
+
+	tests := []struct{ name, picture, reason string }{
+		{"refused", "http://127.0.0.1:1/private/pic.jpg?sig=signed", "connection refused"},
+		{"refused after a redirect", ts.URL + "/redirect?sig=signed", "connection refused"},
+		{"malformed redirect", ts.URL + "/malformed-redirect?sig=signed", "failed to parse Location header"},
+		{"malformed header", ts.URL + "/malformed-header?sig=signed", "malformed MIME header line"},
+		{"malformed", "http://127.0.0.1:port/private/pic.jpg?sig=signed", "invalid port"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			l := logger.Func(func(format string, args ...any) { fmt.Fprintf(&buf, format+"\n", args...) })
+			p := Proxy{RoutePath: "/avatar", URL: "http://localhost:8080", Store: NewLocalFS(t.TempDir()), L: l}
+			_, err := p.Put(token.User{ID: "user1", Name: "user1 name", Picture: tt.picture}, &http.Client{Timeout: time.Second})
+			require.NoError(t, err)
+			assert.Contains(t, buf.String(), "failed to fetch avatar from the orig")
+			assert.Contains(t, buf.String(), tt.reason)
+			for _, part := range []string{"private", "signed", "redirect?", ":port"} {
+				assert.NotContains(t, buf.String(), part)
+			}
+		})
+	}
+}
+
+func TestAvatar_WithoutURLMalformedHeader(t *testing.T) {
+	// go 1.25.0 and 1.26.0 return the header line without quotes, later versions quote it
+	for _, line := range []string{"Location: http://127.0.0.1:1/private/pic.jpg", `"Location: http://127.0.0.1:1/private/pic.jpg"`} {
+		err := fmt.Errorf("transport connection broken: %w", textproto.ProtocolError("malformed MIME header line: "+line))
+		err = fmt.Errorf("retry failed: %w", &url.Error{Op: "Get", URL: "http://127.0.0.1:1/pic.jpg", Err: err})
+		require.EqualError(t, withoutURL(err), "malformed MIME header line")
 	}
 }
 
