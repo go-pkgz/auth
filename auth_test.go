@@ -2,7 +2,6 @@ package auth
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -16,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,8 +36,8 @@ func TestNewService(t *testing.T) {
 		TokenDuration:  time.Hour,
 		CookieDuration: time.Hour * 24,
 		Issuer:         "my-test-app",
-		URL:            "http://127.0.0.1:8089",
-		AvatarStore:    avatar.NewLocalFS("/tmp"),
+		URL:            "http://127.0.0.1",
+		AvatarStore:    avatar.NewLocalFS(t.TempDir()),
 		Logger:         logger.Std,
 	}
 
@@ -50,7 +50,7 @@ func TestNewService(t *testing.T) {
 func TestProvider(t *testing.T) {
 	options := Opts{
 		SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-		URL:          "http://127.0.0.1:8089",
+		URL:          "http://127.0.0.1",
 		Logger:       logger.Std,
 	}
 	svc := NewService(options)
@@ -100,7 +100,7 @@ func TestService_AddProviderUnknownName(t *testing.T) {
 	var logged []string
 	svc := NewService(Opts{
 		SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-		URL:          "http://127.0.0.1:8089",
+		URL:          "http://127.0.0.1",
 		Logger: logger.Func(func(format string, args ...any) {
 			if msg := fmt.Sprintf(format, args...); strings.HasPrefix(msg, "[ERROR]") {
 				logged = append(logged, msg)
@@ -123,7 +123,7 @@ func TestService_AddProviderUnknownName(t *testing.T) {
 func TestService_AddMicrosoftProvider(t *testing.T) {
 	options := Opts{
 		SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-		URL:          "http://127.0.0.1:8089",
+		URL:          "http://127.0.0.1",
 		Logger:       logger.Std,
 	}
 
@@ -150,7 +150,7 @@ func TestService_AddMicrosoftProvider(t *testing.T) {
 func TestService_AddGithubProviderWithNumericID(t *testing.T) {
 	options := Opts{
 		SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-		URL:          "http://127.0.0.1:8089",
+		URL:          "http://127.0.0.1",
 		Logger:       logger.Std,
 	}
 
@@ -177,8 +177,8 @@ func TestService_AddGithubProviderWithNumericID(t *testing.T) {
 
 func TestService_ProviderParams(t *testing.T) {
 	lg, hosts := &testLogger{}, &testHosts{}
-	svc := NewService(Opts{URL: "http://127.0.0.1:8089", Issuer: "app", AvatarStore: avatar.NewNoOp(), Logger: lg, AllowedRedirectHosts: hosts})
-	want := provider.Params{L: lg, URL: "http://127.0.0.1:8089", JwtService: svc.TokenService(), Cid: "cid", Csecret: "csecret",
+	svc := NewService(Opts{URL: "http://127.0.0.1", Issuer: "app", AvatarStore: avatar.NewNoOp(), Logger: lg, AllowedRedirectHosts: hosts})
+	want := provider.Params{L: lg, URL: "http://127.0.0.1", JwtService: svc.TokenService(), Cid: "cid", Csecret: "csecret",
 		Issuer: "app", AvatarSaver: svc.AvatarProxy(), AllowedRedirectHosts: hosts}
 	assert.Equal(t, want, svc.ProviderParams("cid", "csecret"))
 
@@ -230,7 +230,7 @@ func TestService_ProviderIssuer(t *testing.T) {
 }
 
 func TestService_ProviderParamsWithoutAvatarStore(t *testing.T) {
-	svc := NewService(Opts{URL: "http://127.0.0.1:8089"})
+	svc := NewService(Opts{URL: "http://127.0.0.1"})
 	saver := svc.ProviderParams("cid", "csecret").AvatarSaver
 	assert.True(t, saver == nil, "expected a plain nil, got %T", saver)
 }
@@ -299,7 +299,7 @@ func TestService_AddAppleProvider(t *testing.T) {
 
 	options := Opts{
 		SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-		URL:          "http://127.0.0.1:8089",
+		URL:          "http://127.0.0.1",
 		Logger:       logger.Std,
 	}
 	svc := NewService(options)
@@ -310,28 +310,8 @@ SJ9XeeC8gqcpE/VLhZHGsnPPiPagCgYIKoZIzj0DAQehRANCAATnwlOv7I6eC3Ec
 /+GeYXT+hbcmhEVveDqLmNcHiXCR9XxJZXtpMRlcRfY8eaJpUdig27dfsbvpnfX5
 Ivx5tHkv
 -----END PRIVATE KEY-----`
-	testPrivKeyFileName := "privKeyTest.tmp"
-
-	dir, err := os.MkdirTemp(os.TempDir(), testPrivKeyFileName)
-	assert.NoError(t, err)
-	assert.NotNil(t, dir)
-	if err != nil {
-		require.NoError(t, err)
-		return
-	}
-
-	defer func() {
-		err = os.RemoveAll(dir)
-		require.NoError(t, err)
-	}()
-
-	filePath := filepath.Join(dir, testPrivKeyFileName)
-
-	if err = os.WriteFile(filePath, []byte(testValidKey), 0o600); err != nil {
-		require.NoError(t, err)
-		return
-	}
-	assert.NoError(t, err)
+	filePath := filepath.Join(t.TempDir(), "privKeyTest.tmp")
+	require.NoError(t, os.WriteFile(filePath, []byte(testValidKey), 0o600))
 
 	appleCfg := provider.AppleConfig{
 		ClientID: "111222",
@@ -339,7 +319,7 @@ Ivx5tHkv
 		KeyID:    "0011002200",
 	}
 
-	err = svc.AddAppleProvider(appleCfg, provider.LoadApplePrivateKeyFromFile(filePath))
+	err := svc.AddAppleProvider(appleCfg, provider.LoadApplePrivateKeyFromFile(filePath))
 	require.NoError(t, err)
 	p, err := svc.Provider("apple")
 	assert.NoError(t, err)
@@ -352,14 +332,13 @@ Ivx5tHkv
 
 func TestIntegrationProtected(t *testing.T) {
 
-	_, teardown := prepService(t)
-	defer teardown()
+	base := prepDevService(t)
 
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
-	resp, err := client.Get("http://127.0.0.1:8089/private")
+	resp, err := client.Get(base + "/private")
 	require.Nil(t, err)
 	assert.Equal(t, 401, resp.StatusCode)
 	defer resp.Body.Close()
@@ -368,7 +347,7 @@ func TestIntegrationProtected(t *testing.T) {
 	assert.Equal(t, "Unauthorized\n", string(body))
 
 	// check non-admin, permanent
-	resp, err = client.Get("http://127.0.0.1:8089/auth/dev/login?site=my-test-site")
+	resp, err = client.Get(base + "/auth/dev/login?site=my-test-site")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	defer resp.Body.Close()
@@ -383,7 +362,7 @@ func TestIntegrationProtected(t *testing.T) {
 	assert.Equal(t, "XSRF-TOKEN", resp.Cookies()[1].Name)
 	assert.NotEqual(t, "", resp.Cookies()[1].Value, "xsrf cookie set")
 
-	resp, err = client.Get("http://127.0.0.1:8089/private")
+	resp, err = client.Get(base + "/private")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	assert.NoError(t, resp.Body.Close())
@@ -391,18 +370,17 @@ func TestIntegrationProtected(t *testing.T) {
 
 func TestIntegrationBasicAuth(t *testing.T) {
 
-	_, teardown := prepService(t)
-	defer teardown()
+	base := prepService(t)
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	req, err := http.NewRequest("GET", "http://127.0.0.1:8089/private", http.NoBody)
+	req, err := http.NewRequest("GET", base+"/private", http.NoBody)
 	require.Nil(t, err)
 	resp, err := client.Do(req)
 	require.Nil(t, err)
 	assert.Equal(t, 401, resp.StatusCode)
 	defer resp.Body.Close()
 
-	req, err = http.NewRequest("GET", "http://127.0.0.1:8089/private", http.NoBody)
+	req, err = http.NewRequest("GET", base+"/private", http.NoBody)
 	require.Nil(t, err)
 	req.SetBasicAuth("admin", "password")
 	resp, err = client.Do(req)
@@ -413,18 +391,18 @@ func TestIntegrationBasicAuth(t *testing.T) {
 
 func TestIntegrationAvatar(t *testing.T) {
 
-	_, teardown := prepService(t)
-	defer teardown()
+	base := prepDevService(t)
 
 	// login
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:8089/auth/dev/login?site=my-test-site")
+	resp, err := client.Get(base + "/auth/dev/login?site=my-test-site")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
 
-	resp, err = http.Get("http://127.0.0.1:8089/api/v1/avatar/ccfa2abd01667605b4e1fc4fcb91b1e1af323240.image")
+	resp, err = http.Get(base + "/api/v1/avatar/ccfa2abd01667605b4e1fc4fcb91b1e1af323240.image")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	require.Equal(t, 200, resp.StatusCode)
@@ -471,7 +449,7 @@ func TestHandlersPathWithoutSlash(t *testing.T) {
 }
 
 func TestAddCustomProviderAvatarSaver(t *testing.T) {
-	svc := NewService(Opts{AvatarStore: avatar.NewNoOp(), URL: "http://127.0.0.1:8089"})
+	svc := NewService(Opts{AvatarStore: avatar.NewNoOp(), URL: "http://127.0.0.1"})
 	saver := &customAvatarSaver{}
 	svc.AddCustomProvider("own", Client{"cid", "csecret"}, provider.CustomHandlerOpt{AvatarSaver: saver})
 	svc.AddCustomProvider("proxy", Client{"cid", "csecret"}, provider.CustomHandlerOpt{})
@@ -490,14 +468,14 @@ type customAvatarSaver struct{}
 func (customAvatarSaver) Put(token.User, *http.Client) (string, error) { return "", nil }
 
 func TestIntegrationList(t *testing.T) {
-	_, teardown := prepService(t, func(svc *Service) {
+	base := prepService(t, func(svc *Service) {
+		svc.AddProvider("dev", "", "")
 		svc.AddProvider("github", "cid", "csec")
 		// add go-oauth2/oauth2 provider
 		svc.AddCustomProvider("custom123", Client{"cid", "csecret"}, provider.CustomHandlerOpt{})
 	})
-	defer teardown()
 
-	resp, err := http.Get("http://127.0.0.1:8089/auth/list")
+	resp, err := http.Get(base + "/auth/list")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, 200, resp.StatusCode)
@@ -508,7 +486,7 @@ func TestIntegrationList(t *testing.T) {
 }
 
 func TestService_AddCustomProviderUnreservedCharsInName(t *testing.T) {
-	svc := NewService(Opts{URL: "http://127.0.0.1:8089"})
+	svc := NewService(Opts{URL: "http://127.0.0.1"})
 	svc.AddCustomProvider("my-sso.v1_test~2", Client{"cid", "csecret"}, provider.CustomHandlerOpt{})
 	p, err := svc.Provider("my-sso.v1_test~2")
 	require.NoError(t, err)
@@ -534,22 +512,20 @@ func TestIntegrationInvalidProviderNames(t *testing.T) {
 		"providér",
 		"",
 	}
-	svc, teardown := prepService(t, func(svc *Service) {
-		for _, name := range invalidNames {
-			svc.AddCustomProvider(name, Client{"cid", "csecret"}, provider.CustomHandlerOpt{})
-		}
-	})
-	defer teardown()
+	svc := NewService(Opts{URL: "http://127.0.0.1"})
+	svc.AddProvider("dev", "", "")
+	for _, name := range invalidNames {
+		svc.AddCustomProvider(name, Client{"cid", "csecret"}, provider.CustomHandlerOpt{})
+	}
 
 	require.Equal(t, 1, len(svc.Providers()))
 	require.Equal(t, "dev", svc.Providers()[0].Name())
 }
 
 func TestIntegrationUserInfo(t *testing.T) {
-	_, teardown := prepService(t)
-	defer teardown()
+	base := prepDevService(t)
 
-	resp, err := http.Get("http://127.0.0.1:8089/auth/user")
+	resp, err := http.Get(base + "/auth/user")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, 401, resp.StatusCode)
@@ -559,13 +535,13 @@ func TestIntegrationUserInfo(t *testing.T) {
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
 
 	// login
-	resp, err = client.Get("http://127.0.0.1:8089/auth/dev/login?site=my-test-site")
+	resp, err = client.Get(base + "/auth/dev/login?site=my-test-site")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	defer resp.Body.Close()
 
 	// get user info
-	req, err := http.NewRequest("GET", "http://127.0.0.1:8089/auth/user", http.NoBody)
+	req, err := http.NewRequest("GET", base+"/auth/user", http.NoBody)
 	require.NoError(t, err)
 	t.Log(resp.Cookies())
 	resp, err = client.Do(req)
@@ -578,29 +554,29 @@ func TestIntegrationUserInfo(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.Equal(t, token.User{Name: "dev_user", ID: "dev_user", Audience: "my-test-site",
-		Picture: "http://127.0.0.1:8089/api/v1/avatar/ccfa2abd01667605b4e1fc4fcb91b1e1af323240.image"}, u)
+		Picture: base + "/api/v1/avatar/ccfa2abd01667605b4e1fc4fcb91b1e1af323240.image"}, u)
 }
 
 func TestLogout(t *testing.T) {
-	_, teardown := prepService(t)
-	defer teardown()
+	base := prepDevService(t)
 
 	// login
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:8089/auth/dev/login?site=my-test-site")
+	resp, err := client.Get(base + "/auth/dev/login?site=my-test-site")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
 
 	// logout
-	resp, err = client.Get("http://127.0.0.1:8089/auth/logout")
+	resp, err = client.Get(base + "/auth/logout")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	assert.Equal(t, "text/plain; charset=utf-8", resp.Header.Get("Content-Type"))
 	defer resp.Body.Close()
 
-	resp, err = client.Get("http://127.0.0.1:8089/private")
+	resp, err = client.Get(base + "/private")
 	require.Nil(t, err)
 	assert.Equal(t, 401, resp.StatusCode)
 	assert.NoError(t, resp.Body.Close())
@@ -624,26 +600,24 @@ func TestLogoutNoProviders(t *testing.T) {
 	assert.Equal(t, "{\"error\":\"providers not defined\"}\n", string(b))
 }
 
-// TestHandlers_SecurityHeaders proves the mandatory CSP + nosniff wrapper is applied
-// to every response returned by Service.Handlers(), regardless of route or status.
-// go-pkgz/auth has no customisable HTML rendering, so this CSP is unconditionally safe.
+// TestHandlers_SecurityHeaders checks the auth routes and the avatar handler without a store.
 func TestHandlers_SecurityHeaders(t *testing.T) {
 	svc := NewService(Opts{Logger: logger.Std})
-	authRoute, _ := svc.Handlers()
+	authRoute, avatarRoute := svc.Handlers()
 
 	mux := http.NewServeMux()
 	mux.Handle("/auth/", authRoute)
+	mux.Handle("/avatar/", avatarRoute)
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
 
-	// avatar handler verified separately in avatar_test.go; here we just need to
-	// confirm the wrapper applies across the auth route group.
 	probes := []string{
-		"/auth/list",      // 200 JSON
-		"/auth/logout",    // 400 JSON (no providers configured)
-		"/auth/user",      // 401 JSON (no jwt)
-		"/auth/status",    // 200 JSON
-		"/auth/bad/login", // 400 JSON
+		"/auth/list",            // 200 JSON
+		"/auth/logout",          // 400 JSON (no providers configured)
+		"/auth/user",            // 401 JSON (no jwt)
+		"/auth/status",          // 200 JSON
+		"/auth/bad/login",       // 400 JSON
+		"/avatar/missing.image", // 404 (no avatar store)
 	}
 	for _, path := range probes {
 		t.Run(path, func(t *testing.T) {
@@ -682,16 +656,15 @@ func TestHandlers_NoAvatarStore(t *testing.T) {
 }
 
 func TestBadRequests(t *testing.T) {
-	_, teardown := prepService(t)
-	defer teardown()
+	base := prepService(t)
 
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:8089/auth/bad/login")
+	resp, err := client.Get(base + "/auth/bad/login")
 	require.Nil(t, err)
 	assert.Equal(t, 400, resp.StatusCode)
 	defer resp.Body.Close()
 
-	resp, err = client.Get("http://127.0.0.1:8089/auth")
+	resp, err = client.Get(base + "/auth")
 	require.Nil(t, err)
 	assert.Equal(t, 400, resp.StatusCode)
 	assert.NoError(t, resp.Body.Close())
@@ -699,23 +672,23 @@ func TestBadRequests(t *testing.T) {
 }
 
 func TestDirectProvider(t *testing.T) {
-	_, teardown := prepService(t, func(svc *Service) {
+	base := prepService(t, func(svc *Service) {
+		svc.AddProvider("github", "cid", "csec") // the login below is not through the first provider
 		svc.AddDirectProvider("direct", provider.CredCheckerFunc(func(user, password string) (ok bool, err error) {
 			return user == "dev_direct" && password == "password", nil
 		}))
 	})
-	defer teardown()
 
 	// login
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:8089/auth/direct/login?user=dev_direct&passwd=bad")
+	resp, err := client.Get(base + "/auth/direct/login?user=dev_direct&passwd=bad")
 	require.Nil(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, 403, resp.StatusCode)
 
-	resp, err = client.Get("http://127.0.0.1:8089/auth/direct/login?user=dev_direct&passwd=password")
+	resp, err = client.Get(base + "/auth/direct/login?user=dev_direct&passwd=password")
 	require.Nil(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, 200, resp.StatusCode)
@@ -734,14 +707,15 @@ func TestDirectProvider(t *testing.T) {
 	assert.Equal(t, "XSRF-TOKEN", resp.Cookies()[1].Name)
 	assert.NotEqual(t, "", resp.Cookies()[1].Value, "xsrf cookie set")
 
-	resp, err = client.Get("http://127.0.0.1:8089/private")
+	resp, err = client.Get(base + "/private")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	assert.NoError(t, resp.Body.Close())
 }
 
 func TestDirectProvider_WithCustomUserIDFunc(t *testing.T) {
-	_, teardown := prepService(t, func(svc *Service) {
+	base := prepService(t, func(svc *Service) {
+		svc.AddProvider("github", "cid", "csec") // the login below is not through the first provider
 		svc.AddDirectProviderWithUserIDFunc("direct_custom",
 			provider.CredCheckerFunc(func(user, password string) (ok bool, err error) {
 				return user == "dev_direct" && password == "password", nil
@@ -751,18 +725,17 @@ func TestDirectProvider_WithCustomUserIDFunc(t *testing.T) {
 			},
 		)
 	})
-	defer teardown()
 
 	// login
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:8089/auth/direct_custom/login?user=dev_direct&passwd=bad")
+	resp, err := client.Get(base + "/auth/direct_custom/login?user=dev_direct&passwd=bad")
 	require.Nil(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, 403, resp.StatusCode)
 
-	resp, err = client.Get("http://127.0.0.1:8089/auth/direct_custom/login?user=dev_direct&passwd=password")
+	resp, err = client.Get(base + "/auth/direct_custom/login?user=dev_direct&passwd=password")
 	require.Nil(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, 200, resp.StatusCode)
@@ -781,30 +754,35 @@ func TestDirectProvider_WithCustomUserIDFunc(t *testing.T) {
 	assert.Equal(t, "XSRF-TOKEN", resp.Cookies()[1].Name)
 	assert.NotEqual(t, "", resp.Cookies()[1].Value, "xsrf cookie set")
 
-	resp, err = client.Get("http://127.0.0.1:8089/private")
+	resp, err = client.Get(base + "/private")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
 	assert.NoError(t, resp.Body.Close())
 }
 
 func TestVerifProvider(t *testing.T) {
-	_, teardown := prepService(t, func(svc *Service) {
-		svc.AddVerifProvider("email", "{{.Token}}", &sender)
+	sent := make(chan string, 1)
+	base := prepService(t, func(svc *Service) {
+		svc.AddProvider("github", "cid", "csec") // the login below is not through the first provider
+		svc.AddVerifProvider("email", "{{.Token}}", provider.SenderFunc(func(_, text string) error {
+			sent <- text
+			return nil
+		}))
 	})
-	defer teardown()
 
 	// login
 	client := &http.Client{Timeout: 5 * time.Second}
-	resp, err := client.Get("http://127.0.0.1:8089/auth/email/login?user=dev&address=xyz@gmail.com")
+	resp, err := client.Get(base + "/auth/email/login?user=dev&address=xyz@gmail.com")
 	require.Nil(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, 200, resp.StatusCode)
 
-	tkn := sender.text
+	require.Len(t, sent, 1)
+	tkn := <-sent
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	client = &http.Client{Jar: jar, Timeout: 5 * time.Second}
-	resp, err = client.Get("http://127.0.0.1:8089/auth/email/login?token=" + tkn)
+	resp, err = client.Get(base + "/auth/email/login?token=" + tkn)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, 200, resp.StatusCode)
@@ -818,7 +796,7 @@ func TestVerifProvider(t *testing.T) {
 	err = json.Unmarshal(body, &u)
 	require.NoError(t, err)
 	assert.Equal(t, token.User{Name: "dev", ID: "email_84714ea398a960df03e2619d1b850dfac25f585e",
-		Picture: "http://127.0.0.1:8089/api/v1/avatar/e8eb81cc51b1123059ab29575296cbfd8a6a1b6e.image"}, u)
+		Picture: base + "/api/v1/avatar/e8eb81cc51b1123059ab29575296cbfd8a6a1b6e.image"}, u)
 
 	require.Equal(t, 2, len(resp.Cookies()))
 	assert.Equal(t, "JWT", resp.Cookies()[0].Name)
@@ -831,7 +809,7 @@ func TestVerifProvider(t *testing.T) {
 func TestHandlersAuthRoutePathServedPaths(t *testing.T) {
 	svc := NewService(Opts{
 		SecretReader:  token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-		URL:           "http://127.0.0.1:8089",
+		URL:           "http://127.0.0.1",
 		Logger:        logger.NoOp,
 		AuthRoutePath: "/auth",
 	})
@@ -956,7 +934,7 @@ func TestHandlersAuthRoutePath(t *testing.T) {
 		t.Run(m.name, func(t *testing.T) {
 			svc := NewService(Opts{
 				SecretReader:  token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-				URL:           "http://127.0.0.1:8089",
+				URL:           "http://127.0.0.1",
 				Logger:        logger.NoOp,
 				AuthRoutePath: m.routePath,
 			})
@@ -1041,7 +1019,7 @@ func TestHandlersAuthRoutePath(t *testing.T) {
 func TestUserAndStatusRunAuthChecks(t *testing.T) {
 	svc := NewService(Opts{
 		SecretReader: token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-		URL:          "http://127.0.0.1:8089",
+		URL:          "http://127.0.0.1",
 		Logger:       logger.Std,
 		Validator:    token.ValidatorFunc(func(_ string, claims token.Claims) bool { return claims.User.Name != "blocked" }),
 	})
@@ -1145,7 +1123,7 @@ func TestDisableJWTQuery(t *testing.T) {
 			var logged strings.Builder
 			svc := NewService(Opts{
 				SecretReader:    token.SecretFunc(func(string) (string, error) { return "secret", nil }),
-				URL:             "http://127.0.0.1:8089",
+				URL:             "http://127.0.0.1",
 				Logger:          logger.Func(func(format string, args ...any) { fmt.Fprintf(&logged, format, args...) }),
 				TokenDuration:   time.Hour,
 				DisableJWTQuery: disabled,
@@ -1216,7 +1194,7 @@ func TestDisableJWTQuery(t *testing.T) {
 func TestUserAndStatusBasicAuthAndRefresh(t *testing.T) {
 	newSvc := func(opts Opts) (*Service, http.Handler) {
 		opts.SecretReader = token.SecretFunc(func(string) (string, error) { return "secret", nil })
-		opts.URL = "http://127.0.0.1:8089"
+		opts.URL = "http://127.0.0.1"
 		opts.Logger = logger.Std
 		svc := NewService(opts)
 		svc.AddDirectProvider("direct", provider.CredCheckerFunc(func(string, string) (bool, error) { return true, nil }))
@@ -1298,17 +1276,9 @@ func TestUserAndStatusBasicAuthAndRefresh(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 
-	svc, teardown := prepService(t)
-	defer teardown()
+	base := prepDevService(t)
 
-	authRoute, _ := svc.Handlers()
-
-	mux := http.NewServeMux()
-	mux.Handle("/auth/", authRoute)
-	ts := httptest.NewServer(mux)
-	defer ts.Close()
-
-	resp, err := http.Get(ts.URL + "/auth/status")
+	resp, err := http.Get(base + "/auth/status")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -1320,11 +1290,12 @@ func TestStatus(t *testing.T) {
 	jar, err := cookiejar.New(nil)
 	require.Nil(t, err)
 	client := &http.Client{Jar: jar, Timeout: 5 * time.Second}
-	resp, err = client.Get("http://127.0.0.1:8089/auth/dev/login?site=my-test-site")
+	resp, err = client.Get(base + "/auth/dev/login?site=my-test-site")
 	require.Nil(t, err)
 	assert.Equal(t, 200, resp.StatusCode)
+	require.NoError(t, resp.Body.Close())
 
-	resp, err = client.Get(ts.URL + "/auth/status")
+	resp, err = client.Get(base + "/auth/status")
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
@@ -1343,44 +1314,35 @@ func TestDevAuthServerWithoutDevProvider(t *testing.T) {
 	assert.EqualError(t, err, "dev provider not registered: provider dev not found")
 }
 
-func prepService(t *testing.T, providerConfigFunctions ...func(svc *Service)) (svc *Service, teardown func()) { //nolint unparam
+func prepService(t *testing.T, configure ...func(*Service)) string {
+	t.Helper()
+	avatars := avatar.NewLocalFS(t.TempDir())
+	mux := http.NewServeMux()
+	ts := httptest.NewUnstartedServer(mux)
+	t.Cleanup(ts.Close)
 
-	options := Opts{
+	svc := NewService(Opts{
 		SecretReader:   token.SecretFunc(func(string) (string, error) { return "secret", nil }),
 		TokenDuration:  time.Hour,
 		CookieDuration: time.Hour * 24,
 		Issuer:         "my-test-app",
-		URL:            "http://127.0.0.1:8089",
+		URL:            "http://" + ts.Listener.Addr().String(),
 		DisableXSRF:    true,
 		DisableIAT:     true,
 		Validator: token.ValidatorFunc(func(_ string, claims token.Claims) bool {
 			return claims.User != nil && strings.HasPrefix(claims.User.Name, "dev_") // allow only dev_ names
 		}),
-		AvatarStore:       avatar.NewLocalFS("/tmp/auth-pkgz"),
+		AvatarStore:       avatars,
 		AvatarResizeLimit: 120,
 		AvatarRoutePath:   "/api/v1/avatar",
 		AdminPasswd:       "password",
 		Logger:            logger.Std,
-	}
-
-	svc = NewService(options)
-
-	svc.AddDevProvider("localhost", 18084) // add dev provider on 18084
-
-	for _, f := range providerConfigFunctions {
+	})
+	for _, f := range configure {
 		f(svc)
 	}
 
-	// run dev/test oauth2 server on :18084
-	devAuth, err := svc.DevAuth()
-	require.NoError(t, err)
-	devAuth.Automatic = true // eliminate form
-	go devAuth.Run(context.TODO())
-	time.Sleep(time.Millisecond * 50)
-
-	// setup http server
 	m := svc.Middleware()
-	mux := http.NewServeMux()
 	mux.Handle("/open", http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { // no token required
 		_, _ = w.Write([]byte("open route, no token needed\n"))
 	}))
@@ -1392,37 +1354,42 @@ func prepService(t *testing.T, providerConfigFunctions ...func(svc *Service)) (s
 	authRoute, avaRoutes := svc.Handlers()
 	mux.Handle("/auth/", authRoute)                                              // add token handlers
 	mux.Handle("/api/v1/avatar/", http.StripPrefix("/api/v1/avatar", avaRoutes)) // add avatar handler
-
-	l, err := net.Listen("tcp", "127.0.0.1:8089")
-	require.Nil(t, err)
-	ts := httptest.NewUnstartedServer(mux)
-	assert.NoError(t, ts.Listener.Close())
-	ts.Listener = l
 	ts.Start()
-
-	return svc, func() {
-		ts.Close()
-		devAuth.Shutdown()
-		_ = os.RemoveAll("/tmp/auth-pkgz")
-	}
+	return ts.URL
 }
 
-var sender = mockSender{}
+func prepDevService(t *testing.T) string {
+	t.Helper()
+	return prepService(t, func(svc *Service) {
+		// the dev server binds its own listener and needs its port at registration
+		ln, err := net.Listen("tcp", "localhost:0")
+		require.NoError(t, err)
+		port := ln.Addr().(*net.TCPAddr).Port
+		require.NoError(t, ln.Close())
 
-type mockSender struct {
-	err error
+		svc.AddDevProvider("localhost", port)
+		dev, err := svc.DevAuth()
+		require.NoError(t, err)
+		dev.Automatic = true
+		var wg sync.WaitGroup
+		wg.Go(func() { dev.Run(t.Context()) })
+		t.Cleanup(func() {
+			dev.Shutdown()
+			wg.Wait()
+		})
 
-	to   string
-	text string
-}
-
-func (m *mockSender) Send(to, text string) error {
-	if m.err != nil {
-		return m.err
-	}
-	m.to = to
-	m.text = text
-	return nil
+		client := &http.Client{Timeout: time.Second}
+		url := fmt.Sprintf("http://localhost:%d/user", port)
+		require.Eventually(t, func() bool {
+			resp, err := client.Get(url)
+			if err != nil {
+				return false
+			}
+			defer resp.Body.Close()
+			var user token.User
+			return resp.StatusCode == http.StatusOK && json.NewDecoder(resp.Body).Decode(&user) == nil && user.ID == "dev_user"
+		}, 5*time.Second, 10*time.Millisecond, "dev server did not start")
+	})
 }
 
 type customHandler struct{}
