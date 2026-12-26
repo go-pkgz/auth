@@ -38,6 +38,10 @@ func (fs *LocalFS) Put(userID string, reader io.Reader) (avatar string, err erro
 	}
 
 	avFile := path.Join(location, id+imgSfx)
+	data, err := io.ReadAll(reader) // before os.Create empties the file, the reader can fail or read the same file
+	if err != nil {
+		return "", fmt.Errorf("can't save file %s: %w", avFile, err)
+	}
 	fh, err := os.Create(avFile) //nolint
 	if err != nil {
 		return "", fmt.Errorf("can't create file %s: %w", avFile, err)
@@ -48,7 +52,7 @@ func (fs *LocalFS) Put(userID string, reader io.Reader) (avatar string, err erro
 		}
 	}()
 
-	if _, err = io.Copy(fh, reader); err != nil {
+	if _, err = fh.Write(data); err != nil {
 		return "", fmt.Errorf("can't save file %s: %w", avFile, err)
 	}
 	return id + imgSfx, nil
