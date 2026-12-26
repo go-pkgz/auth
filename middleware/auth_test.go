@@ -185,6 +185,7 @@ func TestAuthJWTHeader(t *testing.T) {
 
 func TestAuthJWTRefresh(t *testing.T) {
 	a := makeTestAuth(t)
+	a.JWTService.(*token.Service).TokenDuration = time.Minute
 	server := httptest.NewServer(makeTestMux(t, &a, true))
 	defer server.Close()
 
