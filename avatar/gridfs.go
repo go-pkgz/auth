@@ -82,10 +82,15 @@ func (gf *GridFS) removeOlderRevisions(bucket *gridfs.Bucket, fileName string, k
 	return err
 }
 
+// findRevisionsNewestFirst puts the larger _id first for uploads in the same millisecond.
+func findRevisionsNewestFirst(bucket *gridfs.Bucket, fileName string) (*mongo.Cursor, error) {
+	order := bson.D{{Key: "uploadDate", Value: -1}, {Key: "_id", Value: -1}}
+	return bucket.Find(bson.M{"filename": fileName}, options.GridFSFind().SetSort(order))
+}
+
 // revisionIDs returns ids of all gridfs files stored under the given name, newest first
 func (gf *GridFS) revisionIDs(bucket *gridfs.Bucket, fileName string) ([]primitive.ObjectID, error) {
-	sortNewestFirst := options.GridFSFind().SetSort(bson.D{{Key: "uploadDate", Value: -1}, {Key: "_id", Value: -1}})
-	cursor, err := bucket.Find(bson.M{"filename": fileName}, sortNewestFirst)
+	cursor, err := findRevisionsNewestFirst(bucket, fileName)
 	if err != nil {
 		return nil, err
 	}
@@ -137,8 +142,7 @@ func (gf *GridFS) ID(avatar string) (id string) {
 	if err != nil {
 		return encodeID(avatar)
 	}
-	sortNewestFirst := options.GridFSFind().SetSort(bson.D{{Key: "uploadDate", Value: -1}, {Key: "_id", Value: -1}})
-	cursor, err := bucket.Find(bson.M{"filename": avatar}, sortNewestFirst)
+	cursor, err := findRevisionsNewestFirst(bucket, avatar)
 	if err != nil {
 		return encodeID(avatar)
 	}
