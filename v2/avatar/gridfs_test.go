@@ -359,6 +359,24 @@ func TestGridFS_GetSharesDeadline(t *testing.T) {
 	assert.Equal(t, deadlines[0], deadlines[2])
 }
 
+func TestGridFS_GetFailedDownload(t *testing.T) {
+	if _, ok := os.LookupEnv("ENABLE_MONGO_TESTS"); !ok {
+		t.Skip("ENABLE_MONGO_TESTS env variable is not set")
+	}
+	p := prepGFStore(t)
+	defer p.Close()
+	avatar, err := p.Put("user1", strings.NewReader("some picture"))
+	require.NoError(t, err)
+	_, err = p.db.Collection("ava_fs.chunks").DeleteMany(t.Context(), bson.M{})
+	require.NoError(t, err)
+
+	reader, size, err := p.Get(avatar)
+	require.ErrorContains(t, err, "can't read avatar "+avatar)
+	require.NotErrorIs(t, err, gridfs.ErrFileNotFound)
+	assert.Nil(t, reader)
+	assert.Zero(t, size)
+}
+
 func TestGridFS_NoReadLimitWithoutTimeout(t *testing.T) {
 	if _, ok := os.LookupEnv("ENABLE_MONGO_TESTS"); !ok {
 		t.Skip("ENABLE_MONGO_TESTS env variable is not set")
