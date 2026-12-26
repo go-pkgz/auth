@@ -65,11 +65,10 @@ type TelegramHandler struct {
 }
 
 type tgAuthRequest struct {
-	confirmed bool // whether login request has been confirmed and user info set
-	expires   time.Time
-	user      *authtoken.User
-	code      string // sent to the user by the bot, empty without RequireCode
-	wrong     int    // number of wrong codes received
+	expires time.Time
+	user    *authtoken.User // nil until the user confirms the request
+	code    string          // sent to the user by the bot, empty without RequireCode
+	wrong   int             // number of wrong codes received
 }
 
 // tgAuthRequests keeps the login requests by token. It takes none until Run or ProcessUpdate has made the map
@@ -110,7 +109,7 @@ func (r *tgAuthRequests) confirm(token string, user *authtoken.User, code string
 	if req.code != "" && req.user.ID == user.ID {
 		code = req.code // the second message must not make the code from the first one invalid
 	}
-	req.confirmed, req.user, req.code = true, user, code
+	req.user, req.code = user, code
 	r.data[token] = req
 	return code, true
 }
@@ -418,7 +417,7 @@ func (th *TelegramHandler) checkToken(token string) (*authtoken.User, error) {
 		return nil, fmt.Errorf("request expired")
 	}
 
-	if !authRequest.confirmed {
+	if authRequest.user == nil {
 		return nil, fmt.Errorf("request is not verified yet")
 	}
 
