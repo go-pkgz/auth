@@ -29,7 +29,7 @@ var testJwtValid = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJ0ZXN0X3N5cyI
 
 var testJwtValidWrongProvider = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJ0ZXN0X3N5cyIsImV4cCI6Mjc4OTE5MTgyMiwianRpIjoicmFuZG9tIGlkIiwiaXNzIjoicmVtYXJrNDIiLCJuYmYiOjE1MjY4ODQyMjIsInVzZXIiOnsibmFtZSI6Im5hbWUxIiwiaWQiOiJwcm92aWRlcjNfaWQxIiwicGljdHVyZSI6Imh0dHA6Ly9leGFtcGxlLmNvbS9waWMucG5nIiwiaXAiOiIxMjcuMC4wLjEiLCJlbWFpbCI6Im1lQGV4YW1wbGUuY29tIiwiYXR0cnMiOnsiYm9vbGEiOnRydWUsInN0cmEiOiJzdHJhLXZhbCJ9fX0.p0w7GmXKwujm0ROn0RIACnBwN4KmPcqXDMS9YoFq4jQ"
 
-var testJwtExpired = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJ0ZXN0X3N5cyIsImV4cCI6MTE4OTE5MTgyMiwianRpIjoicmFuZG9tIGlkIiwiaXNzIjoicmVtYXJrNDIiLCJuYmYiOjE1MjY4ODQyMjIsInVzZXIiOnsibmFtZSI6Im5hbWUxIiwiaWQiOiJwcm92aWRlcjFfaWQxIiwicGljdHVyZSI6Imh0dHA6Ly9leGFtcGxlLmNvbS9waWMucG5nIiwiaXAiOiIxMjcuMC4wLjEiLCJlbWFpbCI6Im1lQGV4YW1wbGUuY29tIiwiYXR0cnMiOnsiYm9vbGEiOnRydWUsInN0cmEiOiJzdHJhLXZhbCJ9fX0.PlRRc5YA6pvoVOT4NLLOoTwU2Kn3GaTfbjr6j-P6RhA"
+var testJwtExpired = signTestJwt(time.Now().Add(-time.Minute))
 
 var testJwtWithHandshake = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhdWQiOiJ0ZXN0X3N5cyIsImV4cCI6Mjc4OTE5MTgyMiwianRpIjoicmFuZG9tIGlkIiwiaXNzIjoicmVtYXJrNDIiLCJuYmYiOjE1MjY4ODQyMjIsInVzZXIiOnsibmFtZSI6Im5hbWUxIiwiaWQiOiJpZDEiLCJwaWN0dXJlIjoiaHR0cDovL2V4YW1wbGUuY29tL3BpYy5wbmciLCJpcCI6IjEyNy4wLjAuMSIsImVtYWlsIjoibWVAZXhhbXBsZS5jb20iLCJhdHRycyI6eyJib29sYSI6dHJ1ZSwic3RyYSI6InN0cmEtdmFsIn19LCJoYW5kc2hha2UiOnsic3RhdGUiOiIxMjM0NTYiLCJmcm9tIjoiZnJvbSIsImlkIjoibXlpZC0xMjM0NTYifX0._2X1cAEoxjLA7XuN8xW8V9r7rYfP_m9lSRz_9_UFzac"
 
@@ -214,6 +214,62 @@ func TestAuthJWTRefresh(t *testing.T) {
 	ts := time.Unix(claims.ExpiresAt, 0)
 	assert.True(t, ts.After(time.Now()), "expiration in the future")
 	log.Print(time.Unix(claims.ExpiresAt, 0))
+}
+
+func TestAuthJWTRefreshAgeLimit(t *testing.T) {
+	const cookieDuration = time.Hour * 24 * 31 // as in makeTestAuth
+	tbl := []struct {
+		name    string
+		expired time.Duration
+		cached  bool
+		allowed bool
+	}{
+		{name: "just expired", expired: time.Minute, allowed: true},
+		{name: "a minute before the limit", expired: cookieDuration - time.Minute, allowed: true},
+		{name: "a minute after the limit", expired: cookieDuration + time.Minute},
+		{name: "ten years ago", expired: 10 * 365 * 24 * time.Hour},
+		{name: "before the limit, in the refresh cache", expired: cookieDuration - time.Minute, cached: true, allowed: true},
+		{name: "after the limit, in the refresh cache", expired: cookieDuration + time.Minute, cached: true},
+	}
+
+	for _, tt := range tbl {
+		for _, required := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, required=%v", tt.name, required), func(t *testing.T) {
+				a := makeTestAuth(t)
+				tkn := signTestJwt(time.Now().Add(-tt.expired))
+				if tt.cached {
+					c, err := a.JWTService.Parse(testJwtValid)
+					require.NoError(t, err)
+					cache := newTestRefreshCache()
+					cache.Set(tkn, c)
+					a.RefreshCache = cache
+				}
+
+				served, withUser := false, false
+				h := a.auth(required)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					_, err := token.GetUserInfo(r)
+					served, withUser = true, err == nil
+					w.WriteHeader(http.StatusCreated)
+				}))
+				req := httptest.NewRequest("GET", "/auth", http.NoBody)
+				req.AddCookie(&http.Cookie{Name: "JWT", Value: tkn})
+				req.Header.Add("X-XSRF-TOKEN", "random id")
+				rr := httptest.NewRecorder()
+				h.ServeHTTP(rr, req)
+
+				assert.Equal(t, tt.allowed, withUser, "handler got the user")
+				assert.Equal(t, tt.allowed || !required, served, "handler reached")
+				if !tt.allowed && required {
+					assert.Equal(t, http.StatusUnauthorized, rr.Code)
+				}
+				if tt.allowed && !tt.cached {
+					assert.Len(t, rr.Result().Cookies(), 2, "refreshed")
+					return
+				}
+				assert.Empty(t, rr.Result().Cookies(), "no new token")
+			})
+		}
+	}
 }
 
 func TestAuthJWTRefreshConcurrentWithCache(t *testing.T) {
@@ -881,7 +937,7 @@ func TestAuthRejectionClearsCookies(t *testing.T) {
 	signer := makeTestAuth(t).JWTService.(*token.Service)
 	claims, err := signer.Parse(testJwtValidWrongProvider)
 	require.NoError(t, err)
-	claims.ExpiresAt = time.Now().Add(-time.Hour).Unix()
+	claims.ExpiresAt = time.Now().Add(-time.Minute).Unix()
 	expiredWrongProvider, err := signer.Token(claims)
 	require.NoError(t, err)
 
@@ -1510,6 +1566,23 @@ func makeTestMux(_ *testing.T, a *Authenticator, required bool) http.Handler {
 	}
 	mux.Handle("/auth", authMiddleware(http.HandlerFunc(handler)))
 	return mux
+}
+
+// signTestJwt returns testJwtValid with another expiration time
+func signTestJwt(exp time.Time) string {
+	j := token.NewService(token.Opts{
+		SecretReader: token.SecretFunc(func(string) (string, error) { return "xyz 12345", nil }),
+	})
+	claims, err := j.Parse(testJwtValid)
+	if err != nil {
+		panic(err)
+	}
+	claims.ExpiresAt = exp.Unix()
+	tkn, err := j.Token(claims)
+	if err != nil {
+		panic(err)
+	}
+	return tkn
 }
 
 func makeTestAuth(_ *testing.T) Authenticator {

@@ -321,6 +321,8 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 }
 
 // Get token from url, header or cookie, in that order; the url is skipped with DisableJWTQuery.
+// An expired token is refused, except one from a cookie, which the caller can refresh. A user token
+// from a cookie is refused too when it expired more than CookieDuration ago.
 // When a user token is read from a cookie, XSRF protection requires the request header to match
 // the token claim ID (the value Set also writes to the XSRF cookie), unless DisableXSRF is set,
 // the request method is in XSRFIgnoreMethods, or the claims carry no user.
@@ -366,8 +368,12 @@ func (j *Service) Get(r *http.Request) (Claims, string, error) {
 		claims.User.Audience = claims.Audience[0]
 	}
 
-	if !fromCookie && j.IsExpired(claims) {
+	expired := j.IsExpired(claims)
+	if !fromCookie && expired {
 		return Claims{}, "", fmt.Errorf("token expired")
+	}
+	if fromCookie && expired && claims.User != nil && time.Since(claims.ExpiresAt.Time) > j.CookieDuration {
+		return Claims{}, "", fmt.Errorf("token expired too long ago to be refreshed")
 	}
 
 	if j.DisableXSRF || slices.Contains(j.XSRFIgnoreMethods, r.Method) {
