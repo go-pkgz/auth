@@ -814,6 +814,40 @@ func TestTelegramLoginHandler_RetryAfterFailedSet(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, login())
 }
 
+// regression: attributes set by ClaimsUpd in a refused login got into the token of the next one
+func TestTelegramLoginHandler_RetryWithoutAttributesOfFailedLogin(t *testing.T) {
+	const tok = "confirmed-token"
+	th := &TelegramHandler{ProviderName: "telegram", L: t, AvatarSaver: &mockAvatarSaver{},
+		TokenService: authtoken.NewService(authtoken.Opts{
+			SecretReader:   authtoken.SecretFunc(func(string) (string, error) { return "secret", nil }),
+			AudienceReader: authtoken.AudienceFunc(func() ([]string, error) { return []string{"site1"}, nil }),
+			ClaimsUpd: authtoken.ClaimsUpdFunc(func(claims authtoken.Claims) authtoken.Claims {
+				if claims.Audience == "site1" {
+					claims.User.SetStrAttr("site1_role", "reader")
+					return claims
+				}
+				claims.User.SetStrAttr("other_role", "editor")
+				return claims
+			}),
+		}),
+	}
+	user := &authtoken.User{ID: "telegram_1", Name: "user"}
+	user.SetStrAttr("chat_id", "42")
+	th.requests.data = map[string]tgAuthRequest{tok: {expires: time.Now().Add(time.Hour), user: user}}
+
+	w := httptest.NewRecorder()
+	th.LoginHandler(w, httptest.NewRequest("GET", "/?site=site2&token="+tok, http.NoBody))
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+
+	w = httptest.NewRecorder()
+	th.LoginHandler(w, httptest.NewRequest("GET", "/?site=site1&token="+tok, http.NoBody))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NotEmpty(t, w.Result().Cookies())
+	claims, err := th.TokenService.Parse(w.Result().Cookies()[0].Value)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"chat_id": "42", "site1_role": "reader"}, claims.User.Attributes)
+}
+
 // regression: login error branches logged the request url with a token that still works, and with the code
 func TestTelegramLoginHandler_ErrorsKeepTokenOutOfLog(t *testing.T) {
 	const tok = "confirmed-token"
