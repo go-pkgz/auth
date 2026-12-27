@@ -74,7 +74,8 @@ type tgAuthRequest struct {
 // tgAuthRequests keeps the login requests by token. It takes none until Run or ProcessUpdate has made the map
 type tgAuthRequests struct {
 	sync.RWMutex
-	data map[string]tgAuthRequest
+	data    map[string]tgAuthRequest
+	cleaned time.Time // when removeExpired ran last
 }
 
 func (r *tgAuthRequests) get(token string) (req tgAuthRequest, ok bool) {
@@ -84,12 +85,16 @@ func (r *tgAuthRequests) get(token string) (req tgAuthRequest, ok bool) {
 	return req, ok
 }
 
-// set stores the request and reports false if the map is still nil
+// set stores the request and reports false if the map is still nil. It removes the expired requests if that was not done
+// for expiredCleanupInterval, as ProcessUpdate does it only when an update comes
 func (r *tgAuthRequests) set(token string, req tgAuthRequest) bool {
 	r.Lock()
 	defer r.Unlock()
 	if r.data == nil {
 		return false
+	}
+	if now := time.Now(); now.Sub(r.cleaned) >= expiredCleanupInterval {
+		r.removeExpiredLocked(now)
 	}
 	r.data[token] = req
 	return true
@@ -146,6 +151,11 @@ func (r *tgAuthRequests) removeExpired() {
 	now := time.Now()
 	r.Lock()
 	defer r.Unlock()
+	r.removeExpiredLocked(now)
+}
+
+func (r *tgAuthRequests) removeExpiredLocked(now time.Time) {
+	r.cleaned = now
 	for token, req := range r.data {
 		if now.After(req.expires) {
 			delete(r.data, token)
