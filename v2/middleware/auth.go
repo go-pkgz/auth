@@ -130,7 +130,7 @@ func (a *Authenticator) authenticate(w http.ResponseWriter, r *http.Request) (*h
 		return nil, fmt.Errorf("no user info presented in the claim")
 	}
 
-	user, err := a.tokenUser(w, claims, tkn)
+	user, err := a.tokenUser(w, r, claims, tkn)
 	if err != nil {
 		a.resetCookies(w, r, tkn)
 		return nil, err
@@ -140,15 +140,17 @@ func (a *Authenticator) authenticate(w http.ResponseWriter, r *http.Request) (*h
 
 // tokenUser returns the user of the claims Get returned for tkn, refreshed when the token is expired. The Validator
 // and the list of providers check the claims as sent before that, so a refused user gets no new cookies, and
-// refreshExpiredToken runs the Validator again on the refreshed claims. A failed refresh is an error too
-func (a *Authenticator) tokenUser(w http.ResponseWriter, claims token.Claims, tkn string) (token.User, error) {
+// refreshExpiredToken runs the Validator again on the refreshed claims. A failed refresh is an error too.
+// A token from the query or a header is never refreshed. Get takes only an unexpired one from there, but it can
+// expire while the Validator runs, and the request is then served with the claims as sent
+func (a *Authenticator) tokenUser(w http.ResponseWriter, r *http.Request, claims token.Claims, tkn string) (token.User, error) {
 	if a.isBlocked(tkn, claims) {
 		return token.User{}, fmt.Errorf("user %s/%s blocked", claims.User.Name, claims.User.ID)
 	}
 	if !a.isProviderAllowed(&claims) {
 		return token.User{}, fmt.Errorf("user %s/%s provider is not allowed", claims.User.Name, claims.User.ID)
 	}
-	if !a.JWTService.IsExpired(claims) {
+	if !a.JWTService.IsExpired(claims) || !a.isCookieToken(r) {
 		return *claims.User, nil
 	}
 
@@ -160,6 +162,17 @@ func (a *Authenticator) tokenUser(w http.ResponseWriter, claims token.Claims, tk
 		return token.User{}, fmt.Errorf("can't refresh token: %w", err)
 	}
 	return *refreshed.User, nil
+}
+
+// isCookieToken reports whether Get reads the token of the request from a cookie: it takes one from the query or
+// a header first. Where a TokenService other than token.Service reads it is unknown, and the result is then true
+func (a *Authenticator) isCookieToken(r *http.Request) bool {
+	svc, ok := a.JWTService.(*token.Service)
+	if !ok {
+		return true
+	}
+	fromQuery := !svc.DisableJWTQuery && r.URL.Query().Get(svc.JWTQuery) != ""
+	return !fromQuery && r.Header.Get(svc.JWTHeaderKey) == ""
 }
 
 // isBlocked reports whether the Validator, when there is one, refuses the claims
@@ -344,11 +357,8 @@ func (a *Authenticator) resetCookies(w http.ResponseWriter, r *http.Request, tkn
 	if !fromCookie {
 		return
 	}
-	if svc, ok := a.JWTService.(*token.Service); ok {
-		// Get reads the query and the header before the cookies, as here
-		fromQuery := !svc.DisableJWTQuery && r.URL.Query().Get(svc.JWTQuery) != ""
-		fromHeader := r.Header.Get(svc.JWTHeaderKey) != ""
-		if jc := r.CookiesNamed(svc.JWTCookieName); !fromQuery && !fromHeader && len(jc) > 1 && jc[0].Value != tkn {
+	if svc, ok := a.JWTService.(*token.Service); ok && a.isCookieToken(r) {
+		if jc := r.CookiesNamed(svc.JWTCookieName); len(jc) > 1 && jc[0].Value != tkn {
 			return
 		}
 	}
