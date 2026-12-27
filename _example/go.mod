@@ -7,9 +7,9 @@ replace github.com/go-pkgz/auth/v2 => ../v2
 require (
 	github.com/go-oauth2/oauth2/v4 v4.5.4
 	github.com/go-pkgz/auth/v2 v2.0.0-00010101000000-000000000000
-	github.com/go-pkgz/lgr v0.13.0
-	github.com/go-pkgz/rest v1.25.0
-	github.com/go-pkgz/routegroup v1.6.2
+	github.com/go-pkgz/lgr v0.14.2
+	github.com/go-pkgz/rest v1.26.2
+	github.com/go-pkgz/routegroup v1.6.4
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	golang.org/x/oauth2 v0.36.0
 )
@@ -17,7 +17,7 @@ require (
 require (
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	github.com/dghubble/oauth1 v0.7.3 // indirect
-	github.com/go-pkgz/repeater/v2 v2.2.0 // indirect
+	github.com/go-pkgz/repeater/v2 v2.3.0 // indirect
 	github.com/golang/snappy v1.0.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
