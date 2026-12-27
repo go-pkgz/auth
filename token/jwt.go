@@ -313,11 +313,13 @@ func (j *Service) Set(w http.ResponseWriter, claims Claims) (Claims, error) {
 }
 
 // Get token from url, header or cookie, in that order; the url is skipped with DisableJWTQuery.
+// An expired token is refused, except one from a cookie, which the caller can refresh. A user token
+// from a cookie is refused too when it expired more than CookieDuration ago.
 // When a user token is read from a cookie, XSRF protection requires the request header to match
 // the token claim ID (the value Set also writes to the XSRF cookie), unless DisableXSRF is set,
 // the request method is in XSRFIgnoreMethods, or the claims carry no user.
 // With several JWT cookies, Get uses the one whose claim ID equals the XSRF header, or else the
-// first that parses, out of the first eight.
+// first that parses and is not refused for its age, out of the first eight.
 func (j *Service) Get(r *http.Request) (Claims, string, error) {
 
 	fromCookie := false
@@ -358,6 +360,9 @@ func (j *Service) Get(r *http.Request) (Claims, string, error) {
 	if !fromCookie && j.IsExpired(claims) {
 		return Claims{}, "", fmt.Errorf("token expired")
 	}
+	if fromCookie && j.pastRefreshLimit(claims) {
+		return Claims{}, "", fmt.Errorf("token expired too long ago to be refreshed")
+	}
 
 	if j.DisableXSRF || slices.Contains(j.XSRFIgnoreMethods, r.Method) {
 		return claims, tokenString, nil
@@ -380,8 +385,9 @@ const maxJWTCookies = 8
 // it holds, so a cookie the site sets on its parent domain, or one a sibling subdomain sets there,
 // can come before the one this service set. With more than one, jwtCookie parses the first
 // maxJWTCookies and takes the one whose claim ID equals the XSRF header, or else the first that
-// parses, so the XSRF check in Get still compares the header with the token it uses. When none
-// parses it returns the first value, and Get reports its parse error as for a single cookie
+// parses and is not past the refresh limit, so the XSRF check in Get still compares the header with
+// the token it uses. When there is none it returns the first value, and Get reports its error as for
+// a single cookie
 func (j *Service) jwtCookie(r *http.Request) (string, error) {
 	cookies := r.CookiesNamed(j.JWTCookieName)
 	if len(cookies) == 0 {
@@ -401,7 +407,7 @@ func (j *Service) jwtCookie(r *http.Request) (string, error) {
 		if xsrf != "" && claims.Id == xsrf {
 			return c.Value, nil
 		}
-		if parsed == "" {
+		if parsed == "" && !j.pastRefreshLimit(claims) {
 			parsed = c.Value
 			if xsrf == "" {
 				break
@@ -412,6 +418,15 @@ func (j *Service) jwtCookie(r *http.Request) (string, error) {
 		return parsed, nil
 	}
 	return cookies[0].Value, nil
+}
+
+// pastRefreshLimit reports whether a user token expired more than CookieDuration ago. The age of a
+// token without exp is unknown, so it is never past the limit
+func (j *Service) pastRefreshLimit(claims Claims) bool {
+	if claims.User == nil || claims.ExpiresAt == 0 || !j.IsExpired(claims) {
+		return false
+	}
+	return time.Since(time.Unix(claims.ExpiresAt, 0)) > j.CookieDuration
 }
 
 // IsExpired returns true if claims expired

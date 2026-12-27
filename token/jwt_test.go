@@ -554,6 +554,13 @@ func TestJWT_GetWithSeveralCookies(t *testing.T) {
 	}
 	first, second := tokenFor("id-first", "first"), tokenFor("id-second", "second")
 
+	oldClaims := testClaims()
+	oldClaims.Id = "id-old"
+	oldClaims.Handshake = nil
+	oldClaims.ExpiresAt = time.Now().Add(-days31 - time.Minute).Unix()
+	tooOld, err := j.Token(oldClaims)
+	require.NoError(t, err)
+
 	other := NewService(Opts{SecretReader: SecretFunc(func(string) (string, error) { return "other secret", nil })})
 	otherSigned, err := other.Token(testClaims())
 	require.NoError(t, err)
@@ -596,6 +603,11 @@ func TestJWT_GetWithSeveralCookies(t *testing.T) {
 		{name: "xsrf header matches the second", cookies: []string{first, second}, xsrf: "id-second", wantToken: second},
 		{name: "xsrf header matches neither", cookies: []string{first, second}, xsrf: "id-other", wantErr: "xsrf mismatch"},
 		{name: "no xsrf header", cookies: []string{"foreign", first, second}, disableXSRF: true, wantToken: first},
+		{name: "no xsrf header, too old cookie first", cookies: []string{tooOld, first}, disableXSRF: true, wantToken: first},
+		{name: "no xsrf header, only too old cookies", cookies: []string{tooOld, tooOld}, disableXSRF: true,
+			wantErr: "token expired too long ago to be refreshed"},
+		{name: "xsrf header matches the too old cookie", cookies: []string{first, tooOld}, xsrf: "id-old",
+			wantErr: "token expired too long ago to be refreshed"},
 		{name: "handshake after a foreign cookie", cookies: []string{"foreign", handshake}, wantToken: handshake},
 		{name: "valid cookie at the limit", cookies: append(junk(maxJWTCookies-1), first), xsrf: "id-first",
 			wantToken: first},
@@ -722,7 +734,7 @@ func TestJWT_SetAndGetWithCookiesExpired(t *testing.T) {
 	})
 
 	claims := testClaims()
-	claims.ExpiresAt = time.Date(2018, 5, 21, 1, 35, 22, 0, time.Local).Unix()
+	claims.ExpiresAt = time.Now().Add(-time.Hour).Unix()
 	claims.NotBefore = time.Date(2018, 5, 21, 1, 30, 22, 0, time.Local).Unix()
 	claims.SessionOnly = true
 
@@ -745,6 +757,60 @@ func TestJWT_SetAndGetWithCookiesExpired(t *testing.T) {
 	r, _, err := j.Get(req)
 	assert.NoError(t, err)
 	assert.True(t, j.IsExpired(r))
+}
+
+func TestJWT_GetExpiredCookieAgeLimit(t *testing.T) {
+	ago := func(d time.Duration) func(*Claims) {
+		return func(c *Claims) { c.ExpiresAt = time.Now().Add(-d).Unix() }
+	}
+	tbl := []struct {
+		name           string
+		cookieDuration time.Duration
+		update         func(c *Claims)
+		wantErr        string
+	}{
+		{name: "before the limit", cookieDuration: time.Hour, update: ago(59 * time.Minute)},
+		{name: "after the limit", cookieDuration: time.Hour, update: ago(61 * time.Minute),
+			wantErr: "token expired too long ago to be refreshed"},
+		{name: "before the default limit", update: ago(days31 - time.Minute)},
+		{name: "after the default limit", update: ago(days31 + time.Minute),
+			wantErr: "token expired too long ago to be refreshed"},
+		{name: "session only, after the limit", cookieDuration: time.Hour,
+			update:  func(c *Claims) { ago(61 * time.Minute)(c); c.SessionOnly = true },
+			wantErr: "token expired too long ago to be refreshed"},
+		{name: "not expired, negative duration", cookieDuration: -time.Hour, update: ago(-time.Minute)},
+		{name: "no expiration", cookieDuration: time.Hour, update: func(c *Claims) { c.ExpiresAt = 0 }},
+		{name: "handshake without a user, after the limit", cookieDuration: time.Hour,
+			update: func(c *Claims) {
+				ago(61 * time.Minute)(c)
+				c.User, c.Handshake = nil, &Handshake{State: "123456"}
+			}},
+	}
+
+	for _, tt := range tbl {
+		for _, disableXSRF := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, disableXSRF=%v", tt.name, disableXSRF), func(t *testing.T) {
+				j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), CookieDuration: tt.cookieDuration,
+					DisableXSRF: disableXSRF})
+				claims := testClaims()
+				claims.Handshake = nil
+				tt.update(&claims)
+				tkn, err := j.Token(claims)
+				require.NoError(t, err)
+
+				req := httptest.NewRequest("GET", "/", http.NoBody)
+				req.AddCookie(&http.Cookie{Name: "JWT", Value: tkn})
+				req.Header.Set("X-XSRF-TOKEN", claims.Id)
+				_, got, err := j.Get(req)
+				if tt.wantErr != "" {
+					require.EqualError(t, err, tt.wantErr)
+					return
+				}
+				require.NoError(t, err)
+				assert.Equal(t, tkn, got)
+			})
+		}
+	}
 }
 
 func TestJWT_Reset(t *testing.T) {
