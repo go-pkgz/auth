@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net/http"
 	"strconv"
@@ -533,6 +534,8 @@ func (th *TelegramHandler) LoginHandler(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	// a failed Set puts the same user back, so ClaimsUpd must not change its attributes in place
+	u.Attributes = maps.Clone(u.Attributes)
 	if _, err := th.TokenService.Set(w, claims); err != nil {
 		th.requests.set(queryToken, authRequest) // the browser can try again
 		rest.SendErrorJSON(w, withoutQuery(r), th.L, http.StatusInternalServerError, err, "failed to set token")
