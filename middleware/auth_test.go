@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -269,6 +270,55 @@ func TestAuthJWTRefreshAgeLimit(t *testing.T) {
 				assert.Empty(t, rr.Result().Cookies(), "no new token")
 			})
 		}
+	}
+}
+
+func TestAuthTokenExpiresInValidator(t *testing.T) {
+	header := func(r *http.Request, tkn string) { r.Header.Set("X-JWT", tkn) }
+	query := func(r *http.Request, tkn string) { r.URL.RawQuery = "token=" + tkn }
+	cookie := func(r *http.Request, tkn string) {
+		r.AddCookie(&http.Cookie{Name: "JWT", Value: tkn})
+		r.Header.Set("X-XSRF-TOKEN", "random id")
+	}
+	tbl := []struct {
+		name      string
+		send      []func(r *http.Request, tkn string)
+		refreshed bool
+	}{
+		{name: "header", send: []func(*http.Request, string){header}},
+		{name: "query", send: []func(*http.Request, string){query}},
+		{name: "header and cookie", send: []func(*http.Request, string){header, cookie}},
+		{name: "cookie", send: []func(*http.Request, string){cookie}, refreshed: true},
+	}
+
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				a := makeTestAuth(t)
+				claims := token.Claims{User: &token.User{ID: "provider1_id1", Name: "name1"}}
+				claims.Id, claims.Audience = "random id", "test_sys"
+				claims.ExpiresAt = time.Now().Add(time.Minute).Unix()
+				tkn, err := a.JWTService.(*token.Service).Token(claims)
+				require.NoError(t, err)
+				a.Validator = token.ValidatorFunc(func(string, token.Claims) bool {
+					time.Sleep(2 * time.Minute)
+					return true
+				})
+
+				req := httptest.NewRequest("GET", "/auth", http.NoBody)
+				for _, send := range tt.send {
+					send(req, tkn)
+				}
+				rr := httptest.NewRecorder()
+				makeTestMux(t, &a, true).ServeHTTP(rr, req)
+				assert.Equal(t, http.StatusCreated, rr.Code)
+				if tt.refreshed {
+					assert.Len(t, rr.Result().Cookies(), 2)
+					return
+				}
+				assert.Empty(t, rr.Result().Cookies())
+			})
+		})
 	}
 }
 
