@@ -146,6 +146,9 @@ func (j *Service) token(claims Claims) (string, Claims, error) {
 	if err := j.checkAuds(&claims, j.AudienceReader); err != nil {
 		return "", Claims{}, fmt.Errorf("aud rejected: %w", err)
 	}
+	if j.AudSecrets && strings.TrimSpace(claims.Audience) == "" { // Parse refuses such a token
+		return "", Claims{}, errors.New("aud rejected: empty aud")
+	}
 
 	secret, err := j.secret(claims.Audience)
 	if err != nil {

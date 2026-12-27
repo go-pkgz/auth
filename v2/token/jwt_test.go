@@ -875,6 +875,48 @@ func TestJWT_AudienceEncoding(t *testing.T) {
 	}
 }
 
+func TestJWT_BlankAud(t *testing.T) {
+	update := func(aud string) ClaimsUpdater {
+		return ClaimsUpdFunc(func(claims Claims) Claims {
+			claims.Audience = []string{aud}
+			return claims
+		})
+	}
+	tests := []struct {
+		name, aud  string
+		audSecrets bool
+		upd        ClaimsUpdater
+		wantErr    string
+	}{
+		{name: "one secret", aud: ""},
+		{name: "secret per aud, empty", aud: "", audSecrets: true, wantErr: "aud rejected: empty aud"},
+		{name: "secret per aud, spaces", aud: "  ", audSecrets: true, wantErr: "aud rejected: empty aud"},
+		{name: "secret per aud, set by the updater", aud: "", audSecrets: true, upd: update("test_sys")},
+		{name: "secret per aud, cleared by the updater", aud: "test_sys", audSecrets: true, upd: update(""), wantErr: "aud rejected: empty aud"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			j := NewService(Opts{AudSecrets: tt.audSecrets, ClaimsUpd: tt.upd,
+				SecretReader: SecretFunc(func(string) (string, error) { return "secret", nil })})
+			claims := testClaims()
+			claims.Audience = []string{tt.aud}
+			res, err := j.Token(claims)
+			rr := httptest.NewRecorder()
+			_, setErr := j.Set(rr, claims)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				require.ErrorContains(t, setErr, tt.wantErr)
+				assert.Empty(t, rr.Header(), "no cookie to replace a working one")
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, setErr)
+			_, err = j.Parse(res)
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestAudReader(t *testing.T) {
 	j := NewService(Opts{SecretReader: SecretFunc(mockKeyStore), SecureCookies: false,
 		TokenDuration: time.Hour, CookieDuration: days31, AudSecrets: true,

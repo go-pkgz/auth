@@ -652,6 +652,8 @@ opts := auth.Opts{
 
 A non-nil reader enables the check on token creation (a token for an alien `aud` is not issued) and on every read of a token, `Auth` middleware included; a reader returning an empty list rejects all tokens. The token's first `aud` is compared with the list case-insensitively. The list is one allowlist for the whole service, so a `site1` token passes on `site2` routes too; a route that serves one tenant has to compare `User.Audience` with the tenant the request names.
 
+With `Opts.AudSecrets`, a token needs an `aud`: a login that names none fails, unless `ClaimsUpdater` sets it.
+
 ### Allowed redirect hosts
 
 The `from` query parameter accepted by oauth2/oauth1/apple/verify login flows tells the server where to send the user after a successful auth handshake. The value is signed into the handshake JWT, so it can't be tampered with mid-flow — but a caller can put any URL into the initial login link. Without restriction this becomes a phishing vector: an attacker crafts a login link that bounces the victim through legitimate OAuth and then to an attacker-controlled landing page.
