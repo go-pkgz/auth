@@ -187,6 +187,8 @@ For the example above authentication handlers wired as `/auth` and provides:
 
 By default the handler takes the route from the end of the path, whatever is in front of it: `/auth/x/github/login` is the github login and `/auth/github/status` is `/auth/status`. A middleware in front of the handler that goes by the path, such as a rate limiter, then sees several paths for one endpoint. Set `Opts.AuthRoutePath` to the path the handler is mounted at, as the handler sees it, for example `/auth`, and the handler answers only `list`, `logout`, `user` and `status`, and `<provider>/login`, `<provider>/callback` and `<provider>/logout` of a registered provider, such as `github/login` or `github/callback`, right under that path. Any other path gets 404, including one with an escape such as `%2F` or `%64` in the provider or action element, and a provider name that is not registered. The path is compared as written, so keep its segments to ASCII letters, digits and `-._~`: a segment with other characters can get 404, as clients escape them differently, and one that has to be escaped in a URL, such as `café`, always does. With `AuthRoutePath: "/"` the path has to reach the handler with its leading slash: `http.StripPrefix("/auth", h)` keeps it, while `http.StripPrefix("/auth/", h)` turns `/auth/list` into `list` and every route gets 404. A middleware in front that removes a prefix has to trim `RawPath` along with `Path`, as `http.StripPrefix` does; otherwise a request whose removed part carries a character such as `(` or `!` unescaped gets 404.
 
+The oauth2, oauth1 and Apple providers build the callback URL from `Opts.URL` and the login path as the handler sees it, so the handler has to see the path it is mounted at. Under `http.StripPrefix("/auth", h)` with `Opts.URL` set to `https://example.com`, the github provider asks for a callback to `https://example.com/github/callback`, which never reaches the handler. If a router in front removes another prefix, such as `/app` from `/app/auth/github/login`, include it in `Opts.URL`, as in `https://example.com/app`, and serve the avatars under it too.
+
 `/auth/user` and `/auth/status` report the identity `Auth` would accept, so a token from the cookie needs the `X-XSRF-TOKEN` header (`Opts.XSRFHeaderKey`) carrying the value of the `XSRF-TOKEN` cookie, and basic credentials accepted by `AdminPasswd` or `BasicAuthChecker` count as well. With such an identity they answer the `token.User` JSON and `{"status":"logged in","user":"<name>"}`; otherwise `/auth/user` answers 401 `{"error":"unauthorized"}` and `/auth/status` answers `{"status":"not logged in"}`. The logout applies the same XSRF rule when the provider added first is an oauth2, oauth1 or Apple provider: without a valid token it answers 403 `{"error":"logout not allowed"}` and keeps the cookies.
 
 ### User info
@@ -652,6 +654,10 @@ opts := auth.Opts{
 
 A non-nil reader enables the check on token creation (a token for an alien `aud` is not issued) and on every read of a token, `Auth` middleware included; a reader returning an empty list rejects all tokens. The token's first `aud` is compared with the list case-insensitively. The list is one allowlist for the whole service, so a `site1` token passes on `site2` routes too; a route that serves one tenant has to compare `User.Audience` with the tenant the request names.
 
+The built-in logins take `aud` from the login request, so it tells which tenant the token was requested for, not that the user belongs to that tenant. If tenants share a login provider, check on the route that the user belongs to the tenant, or record it in `ClaimsUpdater` and enforce it in `Validator`.
+
+With `Opts.AudSecrets`, a token needs an `aud`: a login that names none fails, unless `ClaimsUpdater` sets it.
+
 ### Allowed redirect hosts
 
 The `from` query parameter accepted by oauth2/oauth1/apple/verify login flows tells the server where to send the user after a successful auth handshake. The value is signed into the handshake JWT, so it can't be tampered with mid-flow — but a caller can put any URL into the initial login link. Without restriction this becomes a phishing vector: an attacker crafts a login link that bounces the victim through legitimate OAuth and then to an attacker-controlled landing page.
@@ -800,6 +806,15 @@ By default, this library doesn't print anything to stdout/stderr (the exceptions
 Authentication handled by external providers. You should setup oauth2 for all (or some) of them to allow users to authenticate. It is not mandatory to have all of them, but at least one should be correctly configured.
 
 `AddProvider` and `AddProviderWithUserAttributes` accept these names, in any letter case: `github`, `google`, `facebook`, `yandex`, `battlenet`, `microsoft`, `twitter`, `twitter_v2` (v2 only), `patreon`, `discord` and `dev`. Any other name registers nothing and logs an `[ERROR]` line. Apple, Telegram and custom providers are registered with their own methods: `AddAppleProvider`, `AddCustomHandler` and `AddCustomProvider`.
+
+`AddProviderWithUserAttributes` also copies fields of the provider's user info response to the attributes of `token.User`. The key is the name of the field and the value is the name of the attribute:
+
+```go
+service.AddProviderWithUserAttributes("github", "<Client ID>", "<Client Secret>",
+	provider.UserAttributes{"company": "github_company"}) // read it with user.StrAttr("github_company")
+```
+
+The attributes are strings, and a field missing in the response gives an empty one. The scopes stay the same, so only the fields the provider returns for them are available. The `dev` provider ignores the mapping.
 
 Every oauth2 login through the shared oauth2 handler, which serves the built-in oauth2 providers except Apple and every `AddCustomProvider` registration, uses PKCE ([RFC 7636](https://www.rfc-editor.org/rfc/rfc7636)) with the `S256` method: the login sends a code challenge, and the callback sends the matching verifier, kept in the handshake token, to the token endpoint. Servers without PKCE support ignore both, so no configuration is needed.
 

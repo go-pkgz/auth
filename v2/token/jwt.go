@@ -150,6 +150,9 @@ func (j *Service) token(claims Claims) (string, Claims, error) {
 	if len(claims.Audience) == 0 {
 		return "", Claims{}, fmt.Errorf("aud rejected: no audience provided")
 	}
+	if j.AudSecrets && strings.TrimSpace(claims.Audience[0]) == "" { // Parse refuses such a token
+		return "", Claims{}, errors.New("aud rejected: empty aud")
+	}
 
 	secret, err := j.secret(claims.Audience[0])
 	if err != nil {

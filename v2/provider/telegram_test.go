@@ -1054,6 +1054,26 @@ func TestTelegramLoginHandler_BotNameLookup(t *testing.T) {
 	assert.Equal(t, int32(2), calls.Load(), "one failed lookup, then one for all the concurrent logins")
 }
 
+func TestTelegram_LoginRemovesExpiredRequests(t *testing.T) {
+	origCleanup := expiredCleanupInterval
+	t.Cleanup(func() { expiredCleanupInterval = origCleanup })
+	expiredCleanupInterval = time.Hour
+
+	tg := &TelegramHandler{ProviderName: "telegram", L: t}
+	require.NoError(t, tg.ProcessUpdate(context.Background(), `{"result":[]}`)) // the last update, it cleans up too
+	require.NoError(t, tg.addToken("expired", time.Now().Add(-time.Minute)))
+	require.NoError(t, tg.addToken("active", time.Now().Add(time.Minute)))
+	assert.Len(t, tg.requests.data, 2, "no cleanup before the interval is over")
+
+	tg.requests.cleaned = time.Now().Add(-time.Hour)
+	require.NoError(t, tg.addToken("new", time.Now().Add(-time.Minute)))
+	assert.Len(t, tg.requests.data, 2)
+	assert.NotContains(t, tg.requests.data, "expired")
+
+	require.NoError(t, tg.addToken("another", time.Now().Add(time.Minute)))
+	assert.Len(t, tg.requests.data, 3, "the next cleanup waits for the interval too")
+}
+
 // a Run that fails to get the bot info doesn't keep ProcessUpdate refusing updates
 func TestTelegramRunFailedBotInfo(t *testing.T) {
 	m := &TelegramAPIMock{BotInfoFunc: func(context.Context) (*botInfo, error) { return nil, errors.New("telegram is down") }}
@@ -1297,6 +1317,12 @@ func setupHandler(t *testing.T, m TelegramAPI) (tg *TelegramHandler, cleanup fun
 			t.Errorf("Unexpected error: %v", err)
 		}
 	}()
+	// cleanup waits for Run to return, so a caller may touch tg.requests after it
+	cleanup = func() {
+		cancel()
+		<-done
+	}
+	t.Cleanup(cleanup) // the wait below can end the test before the caller gets it
 
 	// Run installs the map after BotInfo returns, and wipes any token added before that
 	require.Eventually(t, func() bool {
@@ -1305,11 +1331,7 @@ func setupHandler(t *testing.T, m TelegramAPI) (tg *TelegramHandler, cleanup fun
 		return tg.requests.data != nil
 	}, time.Second, time.Millisecond, "Run did not initialize")
 
-	// cleanup waits for Run to return, so a caller may touch tg.requests after it
-	return tg, func() {
-		cancel()
-		<-done
-	}
+	return tg, cleanup
 }
 
 const getUpdatesResp = `{
