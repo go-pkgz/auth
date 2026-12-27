@@ -555,6 +555,13 @@ func TestJWT_GetWithSeveralCookies(t *testing.T) {
 	}
 	first, second := tokenFor("id-first", "first"), tokenFor("id-second", "second")
 
+	oldClaims := testClaims()
+	oldClaims.ID = "id-old"
+	oldClaims.Handshake = nil
+	oldClaims.ExpiresAt = jwt.NewNumericDate(time.Now().Add(-days31 - time.Minute))
+	tooOld, err := j.Token(oldClaims)
+	require.NoError(t, err)
+
 	other := NewService(Opts{SecretReader: SecretFunc(func(string) (string, error) { return "other secret", nil })})
 	otherSigned, err := other.Token(testClaims())
 	require.NoError(t, err)
@@ -597,6 +604,11 @@ func TestJWT_GetWithSeveralCookies(t *testing.T) {
 		{name: "xsrf header matches the second", cookies: []string{first, second}, xsrf: "id-second", wantToken: second},
 		{name: "xsrf header matches neither", cookies: []string{first, second}, xsrf: "id-other", wantErr: "xsrf mismatch"},
 		{name: "no xsrf header", cookies: []string{"foreign", first, second}, disableXSRF: true, wantToken: first},
+		{name: "no xsrf header, too old cookie first", cookies: []string{tooOld, first}, disableXSRF: true, wantToken: first},
+		{name: "no xsrf header, only too old cookies", cookies: []string{tooOld, tooOld}, disableXSRF: true,
+			wantErr: "token expired too long ago to be refreshed"},
+		{name: "xsrf header matches the too old cookie", cookies: []string{first, tooOld}, xsrf: "id-old",
+			wantErr: "token expired too long ago to be refreshed"},
 		{name: "handshake after a foreign cookie", cookies: []string{"foreign", handshake}, wantToken: handshake},
 		{name: "valid cookie at the limit", cookies: append(junk(maxJWTCookies-1), first), xsrf: "id-first",
 			wantToken: first},
@@ -769,6 +781,8 @@ func TestJWT_GetExpiredCookieAgeLimit(t *testing.T) {
 			wantErr: "token expired too long ago to be refreshed"},
 		{name: "not expired, negative duration", cookieDuration: -time.Hour, update: ago(-time.Minute)},
 		{name: "no expiration", cookieDuration: time.Hour, update: func(c *Claims) { c.ExpiresAt = nil }},
+		{name: "zero expiration", cookieDuration: time.Hour,
+			update: func(c *Claims) { c.ExpiresAt = jwt.NewNumericDate(time.Unix(0, 0)) }},
 		{name: "handshake without a user, after the limit", cookieDuration: time.Hour,
 			update: func(c *Claims) {
 				ago(61 * time.Minute)(c)

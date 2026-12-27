@@ -42,7 +42,7 @@ type Opts struct {
 	ClaimsUpd      token.ClaimsUpdater // updater for jwt to add/modify values stored in the token
 	SecureCookies  bool                // makes jwt cookie secure
 	TokenDuration  time.Duration       // token's TTL, refreshed automatically, default 15 minutes
-	CookieDuration time.Duration       // cookie's TTL. This cookie stores JWT token, default 31 days
+	CookieDuration time.Duration       // TTL of the cookie with the JWT, and how long after its expiration the JWT is refreshed, default 31 days
 
 	DisableXSRF bool // disable XSRF protection, useful for testing/debugging
 	DisableIAT  bool // disable IssuedAt claim
