@@ -107,7 +107,7 @@ func TestHandshakeFromCookie(t *testing.T) {
 			if tt.cookie {
 				r.AddCookie(&http.Cookie{Name: "JWT", Value: tkn})
 			}
-			claims, err := handshakeFromCookie(svc, r)
+			claims, err := handshakeFromCookie(svc, r, "mock")
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return
@@ -116,6 +116,76 @@ func TestHandshakeFromCookie(t *testing.T) {
 			require.NotNil(t, claims.Handshake)
 			assert.Equal(t, "st", claims.Handshake.State)
 			assert.Equal(t, "state=st&token="+tkn, r.URL.RawQuery, "original request must stay untouched")
+		})
+	}
+}
+
+func TestHandshakeFromCookieWithSeveralCookies(t *testing.T) {
+	newService := func(disableXSRF bool) *token.Service {
+		return token.NewService(token.Opts{SecretReader: token.SecretFunc(mockKeyStore), DisableXSRF: disableXSRF})
+	}
+	mint := func(claims token.Claims) string {
+		tkn, err := newService(false).Token(claims)
+		require.NoError(t, err)
+		return tkn
+	}
+	handshake := func(provider, state string, exp time.Duration) string {
+		return mint(token.Claims{Handshake: &token.Handshake{State: state}, AuthProvider: &token.AuthProvider{Name: provider},
+			RegisteredClaims: jwt.RegisteredClaims{ID: "cid", Audience: []string{"remark42"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(exp))}})
+	}
+	session := func(exp time.Duration) string {
+		return mint(token.Claims{User: &token.User{ID: "mock_1", Name: "user"},
+			RegisteredClaims: jwt.RegisteredClaims{ID: "session", Audience: []string{"remark42"}, ExpiresAt: jwt.NewNumericDate(time.Now().Add(exp))}})
+	}
+	own := handshake("mock", "own", time.Minute)
+	junk := make([]string, maxHandshakeCookies-1)
+	for i := range junk {
+		junk[i] = fmt.Sprintf("junk%d", i)
+	}
+
+	tbl := []struct {
+		name        string
+		cookies     []string
+		disableXSRF bool
+		custom      bool
+		found       bool
+		wantErr     string
+	}{
+		{name: "after a session", cookies: []string{session(time.Hour), own}, found: true},
+		{name: "after a session, xsrf disabled", cookies: []string{session(time.Hour), own}, disableXSRF: true, found: true},
+		{name: "after an expired session", cookies: []string{session(-time.Hour), own}, found: true},
+		{name: "before a session", cookies: []string{own, session(time.Hour)}, found: true},
+		{name: "after a handshake of another provider", cookies: []string{handshake("other", "other", time.Minute), own}, found: true},
+		{name: "after an expired own handshake", cookies: []string{handshake("mock", "old", -time.Minute), own}, found: true},
+		{name: "last cookie within the cap", cookies: append(append([]string{session(time.Hour)}, junk[1:]...), own),
+			found: true},
+		{name: "past the cap", cookies: append(append([]string{session(time.Hour)}, junk...), own), wantErr: "xsrf mismatch"},
+		{name: "custom token service", cookies: []string{session(time.Hour), own}, custom: true, wantErr: "xsrf mismatch"},
+		{name: "only a session", cookies: []string{session(time.Hour), session(time.Hour)}, wantErr: "xsrf mismatch"},
+		{name: "expired own handshake after a session", cookies: []string{session(time.Hour), handshake("mock", "old", -time.Minute)},
+			wantErr: "xsrf mismatch"},
+		{name: "only another provider", cookies: []string{handshake("other", "other", time.Minute), session(time.Hour)}},
+	}
+	for _, tt := range tbl {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/callback?state=own", http.NoBody)
+			for _, v := range tt.cookies {
+				r.AddCookie(&http.Cookie{Name: "JWT", Value: v})
+			}
+			var svc TokenService = newService(tt.disableXSRF)
+			if tt.custom {
+				svc = struct{ TokenService }{svc}
+			}
+			claims, err := handshakeFromCookie(svc, r, "mock")
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.found, isHandshakeFor(claims, "mock"))
+			if tt.found {
+				assert.Equal(t, "own", claims.Handshake.State)
+			}
 		})
 	}
 }
@@ -146,12 +216,18 @@ func checkCallbackRejectsForeignHandshake(t *testing.T, query string,
 	newProvider func(t *testing.T, p Params, serverURL string) Provider) {
 	t.Helper()
 	svc := token.NewService(token.Opts{SecretReader: token.SecretFunc(mockKeyStore), TokenDuration: time.Hour})
+	session, err := svc.Token(token.Claims{User: &token.User{ID: "mock_1", Name: "user"},
+		RegisteredClaims: jwt.RegisteredClaims{ID: "session", Audience: []string{"remark42"},
+			ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))}})
+	require.NoError(t, err)
 	tbl := []struct {
 		name     string
 		provider *token.AuthProvider
+		session  string
 		accepted bool
 	}{
 		{name: "own handshake", provider: &token.AuthProvider{Name: "mock"}, accepted: true},
+		{name: "own handshake after a session cookie", provider: &token.AuthProvider{Name: "mock"}, session: session, accepted: true},
 		{name: "other provider", provider: &token.AuthProvider{Name: "other"}},
 		{name: "no provider", provider: nil},
 		{name: "empty provider name", provider: &token.AuthProvider{}},
@@ -174,6 +250,9 @@ func checkCallbackRejectsForeignHandshake(t *testing.T, query string,
 				RegisteredClaims: jwt.RegisteredClaims{ID: "cid", Audience: []string{"remark42"}}})
 			require.NoError(t, err)
 			r := httptest.NewRequest(http.MethodGet, "/auth/mock/callback?"+query, http.NoBody)
+			if tt.session != "" {
+				r.AddCookie(&http.Cookie{Name: "JWT", Value: tt.session})
+			}
 			r.AddCookie(&http.Cookie{Name: "JWT", Value: handshake})
 			rr := httptest.NewRecorder()
 			p.AuthHandler(rr, r)
