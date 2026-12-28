@@ -552,7 +552,7 @@ func TestJWT_GetWithSeveralCookies(t *testing.T) {
 		require.NoError(t, err)
 		return tkn
 	}
-	first, second := tokenFor("id-first", "first"), tokenFor("id-second", "second")
+	first, second, refreshed := tokenFor("id-first", "first"), tokenFor("id-second", "second"), tokenFor("id-old", "old")
 
 	oldClaims := testClaims()
 	oldClaims.Id = "id-old"
@@ -608,6 +608,8 @@ func TestJWT_GetWithSeveralCookies(t *testing.T) {
 			wantErr: "token expired too long ago to be refreshed"},
 		{name: "xsrf header matches the too old cookie", cookies: []string{first, tooOld}, xsrf: "id-old",
 			wantErr: "token expired too long ago to be refreshed"},
+		{name: "xsrf header matches a too old cookie and its refreshed copy", cookies: []string{tooOld, first, refreshed},
+			xsrf: "id-old", wantToken: refreshed},
 		{name: "handshake after a foreign cookie", cookies: []string{"foreign", handshake}, wantToken: handshake},
 		{name: "valid cookie at the limit", cookies: append(junk(maxJWTCookies-1), first), xsrf: "id-first",
 			wantToken: first},
