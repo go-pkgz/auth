@@ -150,14 +150,45 @@ func withoutQuery(r *http.Request) *http.Request {
 	return &cr
 }
 
+// maxHandshakeCookies caps how many JWT cookies handshakeFromCookie reads one by one in one request
+const maxHandshakeCookies = 8
+
 // handshakeFromCookie reads the handshake token from the JWT cookie only, ignoring the JWT query
-// parameter and header that TokenService.Get would otherwise prefer. Get skips the expiry check for
-// cookies, so an expired token is rejected here; a token without exp is accepted.
-func handshakeFromCookie(svc TokenService, r *http.Request) (token.Claims, error) {
+// parameter and header that TokenService.Get would otherwise prefer. A request can carry several JWT
+// cookies, and Get may pick a session ahead of the handshake, so when its pick is not a handshake for
+// the named provider, the cookies are read one by one. When none of them is, the result for the pick
+// of Get is returned, so the caller checks the claims with isHandshakeFor
+func handshakeFromCookie(svc TokenService, r *http.Request, provider string) (token.Claims, error) {
 	cr := r.Clone(r.Context())
 	cr.URL.RawQuery = ""
 	cr.Header = http.Header{"Cookie": r.Header.Values("Cookie")}
-	claims, _, err := svc.Get(cr)
+	claims, err := unexpiredClaims(svc, cr)
+	if err == nil && isHandshakeFor(claims, provider) {
+		return claims, nil
+	}
+
+	read := 0
+	for _, c := range r.Cookies() {
+		cr.Header = http.Header{}
+		cr.AddCookie(c)
+		single, e := unexpiredClaims(svc, cr)
+		if errors.Is(e, http.ErrNoCookie) { // a cookie of another name, only the token service knows the name
+			continue
+		}
+		if e == nil && isHandshakeFor(single, provider) {
+			return single, nil
+		}
+		if read++; read == maxHandshakeCookies {
+			break
+		}
+	}
+	return claims, err
+}
+
+// unexpiredClaims returns the claims Get reads from the request. Get skips the expiry check for
+// cookies, so an expired token is rejected here; a token without exp is accepted
+func unexpiredClaims(svc TokenService, r *http.Request) (token.Claims, error) {
+	claims, _, err := svc.Get(r)
 	if err != nil {
 		return token.Claims{}, err
 	}
