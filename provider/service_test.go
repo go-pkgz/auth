@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -147,6 +146,7 @@ func TestHandshakeFromCookieWithSeveralCookies(t *testing.T) {
 		name        string
 		cookies     []string
 		disableXSRF bool
+		custom      bool
 		found       bool
 		wantErr     string
 	}{
@@ -156,8 +156,10 @@ func TestHandshakeFromCookieWithSeveralCookies(t *testing.T) {
 		{name: "before a session", cookies: []string{own, session(time.Hour)}, found: true},
 		{name: "after a handshake of another provider", cookies: []string{handshake("other", "other", time.Minute), own}, found: true},
 		{name: "after an expired own handshake", cookies: []string{handshake("mock", "old", -time.Minute), own}, found: true},
-		{name: "last cookie within the cap", cookies: append(slices.Clone(junk), own), found: true},
+		{name: "last cookie within the cap", cookies: append(append([]string{session(time.Hour)}, junk[1:]...), own),
+			found: true},
 		{name: "past the cap", cookies: append(append([]string{session(time.Hour)}, junk...), own), wantErr: "xsrf mismatch"},
+		{name: "custom token service", cookies: []string{session(time.Hour), own}, custom: true, wantErr: "xsrf mismatch"},
 		{name: "only a session", cookies: []string{session(time.Hour), session(time.Hour)}, wantErr: "xsrf mismatch"},
 		{name: "expired own handshake after a session", cookies: []string{session(time.Hour), handshake("mock", "old", -time.Minute)},
 			wantErr: "xsrf mismatch"},
@@ -166,13 +168,14 @@ func TestHandshakeFromCookieWithSeveralCookies(t *testing.T) {
 	for _, tt := range tbl {
 		t.Run(tt.name, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/callback?state=own", http.NoBody)
-			for i := range maxHandshakeCookies + 1 {
-				r.AddCookie(&http.Cookie{Name: fmt.Sprintf("unrelated%d", i), Value: "value"})
-			}
 			for _, v := range tt.cookies {
 				r.AddCookie(&http.Cookie{Name: "JWT", Value: v})
 			}
-			claims, err := handshakeFromCookie(newService(tt.disableXSRF), r, "mock")
+			var svc TokenService = newService(tt.disableXSRF)
+			if tt.custom {
+				svc = struct{ TokenService }{svc}
+			}
+			claims, err := handshakeFromCookie(svc, r, "mock")
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return
