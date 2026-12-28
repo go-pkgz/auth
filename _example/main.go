@@ -185,9 +185,11 @@ func main() {
 	router := routegroup.New(http.NewServeMux())
 	// add some external middlewares from go-pkgz/rest
 	router.Use(rest.AppInfo("auth-example", "umputun", "1.0.0"), rest.Ping)
-	router.Use(logger.New(logger.Log(log.Default()), logger.WithBody, logger.Prefix("[INFO]")).Handler) // log all http requests
-	router.HandleFunc("GET /open", openRouteHandler)                                                    // open page
-	router.Group().Route(func(r *routegroup.Bundle) {
+
+	// auth routes are not logged, their callbacks can carry credentials in the query or form body
+	logged := router.With(logger.New(logger.Log(log.Default()), logger.Prefix("[INFO]")).Handler)
+	logged.HandleFunc("GET /open", openRouteHandler) // open page
+	logged.Group().Route(func(r *routegroup.Bundle) {
 		r.Use(m.Auth)
 		r.Use(m.UpdateUser(middleware.UserUpdFunc(func(user token.User) token.User {
 			user.SetStrAttr("some_attribute", "attribute value")
@@ -199,7 +201,7 @@ func main() {
 	// static files from ./frontend, served under /web
 	workDir, _ := os.Getwd()
 	filesDir := filepath.Join(workDir, "frontend")
-	fileServer(router, "/web", http.Dir(filesDir))
+	fileServer(logged, "/web", http.Dir(filesDir))
 
 	// setup auth routes
 	authRoutes, avaRoutes := service.Handlers()
